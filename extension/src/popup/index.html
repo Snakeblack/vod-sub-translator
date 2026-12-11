@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VOD Sub Translator</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="popup">
+      <header class="popup__header">
+        <h1 class="popup__title">VOD Sub Translator</h1>
+        <p class="popup__subtitle">Local Twitch VOD subtitle translator</p>
+      </header>
+
+      <div
+        id="preferences-notice"
+        class="notice"
+        role="status"
+        aria-live="polite"
+        hidden
+      ></div>
+
+      <section class="card" aria-labelledby="status-heading">
+        <div class="card__header">
+          <h2 id="status-heading" class="card__title">Local service status</h2>
+          <button id="check-service-btn" type="button" class="button">
+            Check service
+          </button>
+        </div>
+
+        <dl class="diagnostics" aria-live="polite">
+          <div class="diagnostics__row">
+            <dt>Connection</dt>
+            <dd>
+              <span id="status-badge" class="status-badge status-badge--disconnected">
+                <span class="status-badge__dot" aria-hidden="true"></span>
+                <span id="status-text">Checking...</span>
+              </span>
+            </dd>
+          </div>
+          <div class="diagnostics__row">
+            <dt>Compute device</dt>
+            <dd id="device-text">Unknown</dd>
+          </div>
+          <div class="diagnostics__row">
+            <dt>Contract API</dt>
+            <dd id="api-version-text">Unknown</dd>
+          </div>
+          <div id="last-error-row" class="diagnostics__row diagnostics__row--error" hidden>
+            <dt>Last error</dt>
+            <dd id="last-error-text"></dd>
+          </div>
+        </dl>
+      </section>
+
+      <form id="preferences-form" class="card form" aria-labelledby="settings-heading">
+        <h2 id="settings-heading" class="card__title">Subtitle settings</h2>
+
+        <label class="checkbox-row" for="enabled-input">
+          <input id="enabled-input" name="enabled" type="checkbox" />
+          <span>Enable translated subtitles on Twitch VODs</span>
+        </label>
+
+        <div class="field-grid">
+          <div class="field">
+            <label for="source-lang-select">Source language</label>
+            <select id="source-lang-select" name="sourceLang">
+              <option value="en">English (en)</option>
+              <option value="es">Spanish (es)</option>
+              <option value="fr">French (fr)</option>
+              <option value="de">German (de)</option>
+              <option value="ja">Japanese (ja)</option>
+              <option value="ko">Korean (ko)</option>
+              <option value="pt">Portuguese (pt)</option>
+              <option value="it">Italian (it)</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="target-lang-select">Target language</label>
+            <select id="target-lang-select" name="targetLang">
+              <option value="es">Spanish (es)</option>
+              <option value="en">English (en)</option>
+              <option value="fr">French (fr)</option>
+              <option value="de">German (de)</option>
+              <option value="pt">Portuguese (pt)</option>
+              <option value="it">Italian (it)</option>
+            </select>
+          </div>
+        </div>
+
+        <label class="checkbox-row" for="source-only-input">
+          <input id="source-only-input" name="sourceOnly" type="checkbox" />
+          <span>Source language only (hide other spoken languages)</span>
+        </label>
+
+        <p id="save-feedback" class="save-feedback" role="status" aria-live="polite"></p>
+      </form>
+    </main>
+
+    <script type="module" src="./index.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,18 @@
+# Dependencies & virtualenvs
+node_modules/
+service/.venv/
+.venv/
+
+# Build & tool artifacts
+extension/dist/
+**/__pycache__/
+**/*.pyc
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage/
+
+# OS & editor
+.DS_Store
+Thumbs.db
