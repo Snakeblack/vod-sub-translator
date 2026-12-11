@@ -1,6 +1,8 @@
 import {
+  DEFAULT_LOOK_AHEAD_WINDOWS,
   DEFAULT_SERVICE_URL,
   DEFAULT_WINDOW_DURATION_SEC,
+  MAX_LOOK_AHEAD_WINDOWS,
   MAX_WINDOW_DURATION_SEC,
   type PreferencesLoadResult,
   type PublicPlaybackPreferences,
@@ -11,6 +13,21 @@ export const PREFERENCES_STORAGE_KEY = 'vst.preferences';
 export const PREFERENCES_SCHEMA_VERSION = 1 as const;
 export const CORRUPTED_PREFERENCES_NOTICE =
   'Stored preferences were corrupted and reset to defaults.';
+
+export const BUILT_IN_TRANSLATION_PAIRS: ReadonlySet<string> = new Set([
+  'de->en',
+  'de->es',
+  'en->de',
+  'en->es',
+  'en->fr',
+  'en->it',
+  'es->de',
+  'es->en',
+  'es->fr',
+  'fr->en',
+  'fr->es',
+  'it->en',
+]);
 
 const LANG_CODE_PATTERN = /^[a-z]{2,3}$/;
 const LOOPBACK_URL_PATTERN = /^http:\/\/127\.0\.0\.1(?::([0-9]{1,5}))?\/?$/;
@@ -23,6 +40,7 @@ export const DEFAULT_PREFERENCES: Readonly<UserPreferences> = Object.freeze({
   sourceOnly: true,
   serviceUrl: DEFAULT_SERVICE_URL,
   windowDurationSec: DEFAULT_WINDOW_DURATION_SEC,
+  lookAheadWindows: DEFAULT_LOOK_AHEAD_WINDOWS,
   authToken: '',
 });
 
@@ -33,6 +51,13 @@ export interface StorageAreaLike {
 
 export function isValidLanguageCode(value: unknown): value is string {
   return typeof value === 'string' && LANG_CODE_PATTERN.test(value);
+}
+
+export function isBuiltInTranslationPair(sourceLang: string, targetLang: string): boolean {
+  if (!isValidLanguageCode(sourceLang) || !isValidLanguageCode(targetLang)) {
+    return false;
+  }
+  return sourceLang === targetLang || BUILT_IN_TRANSLATION_PAIRS.has(`${sourceLang}->${targetLang}`);
 }
 
 /**
@@ -69,6 +94,15 @@ function isValidWindowDuration(value: unknown): value is number {
     Number.isInteger(value) &&
     value >= 5 &&
     value <= MAX_WINDOW_DURATION_SEC
+  );
+}
+
+function isValidLookAheadWindows(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= MAX_LOOK_AHEAD_WINDOWS
   );
 }
 
@@ -111,6 +145,10 @@ export function parseStoredPreferences(raw: unknown): PreferencesLoadResult {
     raw.windowDurationSec === undefined
       ? DEFAULT_PREFERENCES.windowDurationSec
       : raw.windowDurationSec;
+  const lookAheadWindows =
+    raw.lookAheadWindows === undefined
+      ? DEFAULT_PREFERENCES.lookAheadWindows
+      : raw.lookAheadWindows;
   const authToken = raw.authToken === undefined ? DEFAULT_PREFERENCES.authToken : raw.authToken;
 
   const normalizedUrl = normalizeLoopbackServiceUrl(rawServiceUrl);
@@ -122,6 +160,7 @@ export function parseStoredPreferences(raw: unknown): PreferencesLoadResult {
     typeof sourceOnly !== 'boolean' ||
     normalizedUrl === null ||
     !isValidWindowDuration(windowDurationSec) ||
+    !isValidLookAheadWindows(lookAheadWindows) ||
     typeof authToken !== 'string' ||
     authToken.length > 256
   ) {
@@ -141,6 +180,7 @@ export function parseStoredPreferences(raw: unknown): PreferencesLoadResult {
       sourceOnly,
       serviceUrl: normalizedUrl,
       windowDurationSec,
+      lookAheadWindows,
       authToken: authToken.trim(),
     },
     wasReset: false,
@@ -174,6 +214,7 @@ export function toPublicPlaybackPreferences(
     targetLang: preferences.targetLang,
     sourceOnly: preferences.sourceOnly,
     windowDurationSec: preferences.windowDurationSec,
+    lookAheadWindows: preferences.lookAheadWindows,
   };
 }
 

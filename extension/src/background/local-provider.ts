@@ -21,6 +21,8 @@ export interface LocalServiceProviderOptions {
   authToken?: string;
   clientHeader?: string;
   timeoutMs?: number;
+  healthTimeoutMs?: number;
+  windowTimeoutMs?: number;
   fetchImpl?: typeof fetch;
 }
 
@@ -64,7 +66,8 @@ interface RawWindowBody {
   cues?: unknown;
 }
 
-const DEFAULT_TIMEOUT_MS = 10_000;
+export const DEFAULT_HEALTH_TIMEOUT_MS = 5_000;
+export const DEFAULT_WINDOW_TIMEOUT_MS = 90_000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -138,7 +141,8 @@ export class LocalServiceProvider implements SubtitleProvider {
   private readonly baseUrl: string;
   private readonly authToken: string;
   private readonly clientHeader: string;
-  private readonly timeoutMs: number;
+  private readonly healthTimeoutMs: number;
+  private readonly windowTimeoutMs: number;
   private readonly fetchImpl: typeof fetch;
 
   constructor(options: LocalServiceProviderOptions) {
@@ -153,7 +157,8 @@ export class LocalServiceProvider implements SubtitleProvider {
     this.baseUrl = normalizedUrl;
     this.authToken = (options.authToken ?? '').trim();
     this.clientHeader = options.clientHeader ?? CLIENT_HEADER_VALUE;
-    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.healthTimeoutMs = options.healthTimeoutMs ?? options.timeoutMs ?? DEFAULT_HEALTH_TIMEOUT_MS;
+    this.windowTimeoutMs = options.windowTimeoutMs ?? options.timeoutMs ?? DEFAULT_WINDOW_TIMEOUT_MS;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
   }
 
@@ -173,6 +178,7 @@ export class LocalServiceProvider implements SubtitleProvider {
   private async fetchWithTimeout(
     url: string,
     init: RequestInit,
+    timeoutMs: number,
     externalSignal?: AbortSignal,
   ): Promise<Response> {
     const controller = new AbortController();
@@ -193,7 +199,7 @@ export class LocalServiceProvider implements SubtitleProvider {
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, this.timeoutMs);
+    }, timeoutMs);
 
     try {
       return await this.fetchImpl(url, {
@@ -224,6 +230,7 @@ export class LocalServiceProvider implements SubtitleProvider {
           method: 'GET',
           headers: this.buildHeaders(false),
         },
+        this.healthTimeoutMs,
         signal,
       );
     } catch (error) {
@@ -288,23 +295,63 @@ export class LocalServiceProvider implements SubtitleProvider {
     const device =
       health.device === 'cuda' || health.device === 'cpu' ? health.device : 'unknown';
     const mode = health.mode === 'local' || health.mode === 'stub' ? health.mode : undefined;
+    const capabilities = isRecord(health.capabilities)
+      ? {
+          windowedAudio: Boolean(health.capabilities.windowed_audio),
+          sourceLangFilter: Boolean(health.capabilities.source_lang_filter),
+          cache: Boolean(health.capabilities.cache),
+        }
+      : undefined;
+
+    if (health.status === 'ok') {
+      return {
+        ok: true,
+        status: 'connected',
+        apiVersion: health.api_version,
+        serviceVersion:
+          typeof health.service_version === 'string' ? health.service_version : undefined,
+        device,
+        mode,
+        defaultWindowSec:
+          typeof health.default_window_sec === 'number' ? health.default_window_sec : undefined,
+        capabilities,
+      };
+    }
+
+    if (health.status === 'degraded') {
+      const degradedMessage =
+        capabilities && !capabilities.windowedAudio
+          ? 'Local service is degraded: yt-dlp or ffmpeg audio extractor is unavailable'
+          : 'Local service is degraded: local transcription/translation runtime or GPU device is unavailable';
+      return {
+        ok: false,
+        status: 'degraded',
+        apiVersion: health.api_version,
+        serviceVersion:
+          typeof health.service_version === 'string' ? health.service_version : undefined,
+        device,
+        mode,
+        defaultWindowSec:
+          typeof health.default_window_sec === 'number' ? health.default_window_sec : undefined,
+        capabilities,
+        errorCode: 'service_degraded',
+        errorMessage: degradedMessage,
+      };
+    }
 
     return {
-      ok: health.status === 'ok',
-      status: health.status === 'ok' ? 'connected' : 'error',
+      ok: false,
+      status: 'error',
       apiVersion: health.api_version,
-      serviceVersion: typeof health.service_version === 'string' ? health.service_version : undefined,
+      serviceVersion:
+        typeof health.service_version === 'string' ? health.service_version : undefined,
       device,
       mode,
       defaultWindowSec:
         typeof health.default_window_sec === 'number' ? health.default_window_sec : undefined,
-      capabilities: isRecord(health.capabilities)
-        ? {
-            windowedAudio: Boolean(health.capabilities.windowed_audio),
-            sourceLangFilter: Boolean(health.capabilities.source_lang_filter),
-            cache: Boolean(health.capabilities.cache),
-          }
-        : undefined,
+      capabilities,
+      errorCode: 'invalid_response',
+      errorMessage: 'Unexpected health status from local service',
     };
   }
 
@@ -325,6 +372,7 @@ export class LocalServiceProvider implements SubtitleProvider {
           source_only: request.sourceOnly,
         }),
       },
+      this.windowTimeoutMs,
       signal,
     );
 

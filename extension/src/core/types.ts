@@ -5,6 +5,8 @@ export const CLIENT_HEADER_VALUE = 'extension/0.1.0';
 export const DEFAULT_SERVICE_URL = 'http://127.0.0.1:8765';
 export const DEFAULT_WINDOW_DURATION_SEC = 30;
 export const MAX_WINDOW_DURATION_SEC = 120;
+export const DEFAULT_LOOK_AHEAD_WINDOWS = 2;
+export const MAX_LOOK_AHEAD_WINDOWS = 4;
 export const PLAYBACK_CONFIG_PORT_NAME = 'vst-playback-config';
 
 export interface SubtitleCue {
@@ -43,7 +45,7 @@ export interface HealthCapabilities {
 
 export interface ProviderHealth {
   ok: boolean;
-  status: 'connected' | 'disconnected' | 'error';
+  status: 'connected' | 'degraded' | 'disconnected' | 'error';
   apiVersion?: string;
   serviceVersion?: string;
   device?: 'cuda' | 'cpu' | 'unknown';
@@ -62,6 +64,7 @@ export interface UserPreferences {
   sourceOnly: boolean;
   serviceUrl: string;
   windowDurationSec: number;
+  lookAheadWindows: number;
   authToken: string;
 }
 
@@ -82,11 +85,14 @@ export interface DiagnosticsSnapshot {
 
 export type RuntimeRequestMessage =
   | { type: 'GET_HEALTH' }
-  | { type: 'FETCH_WINDOW'; payload: WindowRequest }
+  | { type: 'FETCH_WINDOW'; payload: WindowRequest; requestId?: string }
+  | { type: 'CANCEL_WINDOW'; payload: { requestId: string } }
+  | { type: 'CANCEL_TAB_WINDOWS' }
   | { type: 'GET_PREFERENCES' }
   | { type: 'GET_PLAYBACK_CONFIG' }
   | { type: 'SAVE_PREFERENCES'; payload: Partial<UserPreferences> }
-  | { type: 'GET_DIAGNOSTICS' };
+  | { type: 'GET_DIAGNOSTICS' }
+  | { type: 'CLEAR_LAST_ERROR' };
 
 export type RuntimeResponse<T> =
   | { ok: true; data: T }

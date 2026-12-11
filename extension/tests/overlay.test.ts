@@ -18,7 +18,7 @@ import type {
   WindowRequest,
   WindowResponse,
 } from '../src/core/types';
-import { initializePopup } from '../src/popup/index';
+import { getErrorRecoveryHint, initializePopup } from '../src/popup/index';
 
 class FakeSubtitleProvider implements SubtitleProvider {
   readonly id = 'fake-in-memory';
@@ -27,7 +27,7 @@ class FakeSubtitleProvider implements SubtitleProvider {
   failNextError: Error | null = null;
 
   async checkHealth(): Promise<ProviderHealth> {
-    return { ok: true, status: 'connected', apiVersion: '1', device: 'cuda', mode: 'stub' };
+    return { ok: true, status: 'connected', apiVersion: '1', device: 'cuda', mode: 'local' };
   }
 
   async fetchWindow(request: WindowRequest, signal?: AbortSignal): Promise<WindowResponse> {
@@ -50,7 +50,10 @@ class FakeSubtitleProvider implements SubtitleProvider {
   }
 }
 
-function createTwitchDom(): { container: HTMLDivElement; video: HTMLVideoElement } {
+function createTwitchDom(durationSec = 3600): {
+  container: HTMLDivElement;
+  video: HTMLVideoElement;
+} {
   document.body.innerHTML = '';
   const container = document.createElement('div');
   container.setAttribute('data-a-target', 'video-player');
@@ -63,33 +66,49 @@ function createTwitchDom(): { container: HTMLDivElement; video: HTMLVideoElement
     },
     configurable: true,
   });
+  Object.defineProperty(video, 'duration', {
+    get: () => durationSec,
+    configurable: true,
+  });
   container.appendChild(video);
   document.body.appendChild(container);
   return { container, video };
 }
 
+async function flushMicrotasks(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
 describe('OverlaySession with fake SubtitleProvider', () => {
-  it('renders accessible high-contrast cues synced to video.currentTime and escapes HTML', async () => {
-    const { container, video } = createTwitchDom();
+  it('renders accessible high-contrast cues synced to video.currentTime, prefetches look-ahead windows, and escapes HTML', async () => {
+    const { container, video } = createTwitchDom(300);
     const provider = new FakeSubtitleProvider();
     provider.cuesByWindow.set('0-30', [
       { startSec: 1, endSec: 5, text: '<b>Hello</b> world', detectedLang: 'en' },
     ]);
     provider.cuesByWindow.set('30-60', [
-      { startSec: 34, endSec: 39, text: 'After seek', detectedLang: 'en' },
+      { startSec: 34, endSec: 39, text: 'Look-ahead ready', detectedLang: 'en' },
+    ]);
+    provider.cuesByWindow.set('180-210', [
+      { startSec: 185, endSec: 192, text: 'After jump', detectedLang: 'en' },
     ]);
 
     const session = new OverlaySession({
       video,
       vodId: '2345678901',
       provider,
-      preferences: toPublicPlaybackPreferences(DEFAULT_PREFERENCES),
+      preferences: {
+        ...toPublicPlaybackPreferences(DEFAULT_PREFERENCES),
+        lookAheadWindows: 1,
+      },
     });
 
     video.currentTime = 2.5;
     session.start();
-    await Promise.resolve();
-    await Promise.resolve();
+    await flushMicrotasks();
 
     const overlay = container.querySelector<HTMLDivElement>(`[${OVERLAY_ATTRIBUTE}="true"]`);
     expect(overlay).not.toBeNull();
@@ -99,29 +118,43 @@ describe('OverlaySession with fake SubtitleProvider', () => {
     expect(overlay?.textContent).toBe('<b>Hello</b> world');
     expect(overlay?.querySelector('b')).toBeNull();
 
+    // Active window (0-30) and +1 look-ahead window (30-60) were pre-fetched.
+    expect(provider.requests.map((r) => `${r.windowStartSec}-${r.windowEndSec}`)).toEqual([
+      '0-30',
+      '30-60',
+    ]);
+
     // Outside active cue timestamp -> hidden without refetching the same window.
     video.currentTime = 10;
     await session.syncToCurrentTime();
     expect(overlay?.style.display).toBe('none');
     expect(overlay?.textContent).toBe('');
-    expect(provider.requests).toHaveLength(1);
+    expect(provider.requests).toHaveLength(2);
 
-    // Seeking to next aligned window fetches 30-60 and renders active cue.
+    // Seeking into pre-fetched 30-60 renders immediately from cache and prefetches 60-90.
     video.currentTime = 35;
     video.dispatchEvent(new Event('seeked'));
-    await Promise.resolve();
-    await Promise.resolve();
+    await flushMicrotasks();
     expect(overlay?.style.display).toBe('block');
-    expect(overlay?.textContent).toBe('After seek');
-    expect(provider.requests).toHaveLength(2);
-    expect(provider.requests[1]?.windowStartSec).toBe(30);
-    expect(provider.requests[1]?.windowEndSec).toBe(60);
+    expect(overlay?.textContent).toBe('Look-ahead ready');
+    expect(provider.requests.map((r) => `${r.windowStartSec}-${r.windowEndSec}`)).toEqual([
+      '0-30',
+      '30-60',
+      '60-90',
+    ]);
 
-    // Seeking back to cached window does not re-call provider.
+    // Seeking far ahead fetches 180-210 immediately (plus look-ahead 210-240).
+    video.currentTime = 186;
+    video.dispatchEvent(new Event('seeked'));
+    await flushMicrotasks();
+    expect(overlay?.textContent).toBe('After jump');
+
+    // Seeking back to cached 0-30 does not re-call provider for 0-30.
+    const countBeforeSeekBack = provider.requests.length;
     video.currentTime = 2;
     await session.syncToCurrentTime();
     expect(overlay?.textContent).toBe('<b>Hello</b> world');
-    expect(provider.requests).toHaveLength(2);
+    expect(provider.requests).toHaveLength(countBeforeSeekBack);
 
     session.destroy();
     expect(container.querySelector(`[${OVERLAY_ATTRIBUTE}="true"]`)).toBeNull();
@@ -169,14 +202,16 @@ describe('OverlaySession with fake SubtitleProvider', () => {
       video,
       vodId: '2345678901',
       provider,
-      preferences: toPublicPlaybackPreferences(DEFAULT_PREFERENCES),
+      preferences: {
+        ...toPublicPlaybackPreferences(DEFAULT_PREFERENCES),
+        lookAheadWindows: 0,
+      },
       onError,
     });
 
     video.currentTime = 3;
     session.start();
-    await Promise.resolve();
-    await Promise.resolve();
+    await flushMicrotasks();
 
     expect(session.overlayElement.style.display).toBe('none');
     expect(session.overlayElement.textContent).toBe('');
@@ -186,19 +221,44 @@ describe('OverlaySession with fake SubtitleProvider', () => {
   });
 });
 
-describe('Popup UI status and preferences controls', () => {
-  it('renders English copy, corruption notice, service diagnostics, and persists changes', async () => {
+describe('Popup UI status, full MVP controls, and diagnostics', () => {
+  it('renders degraded/offline diagnostics with recovery hints, clears error, swaps languages, and validates loopback connection settings', async () => {
     const html = readFileSync(resolve(__dirname, '../src/popup/index.html'), 'utf-8');
     document.documentElement.innerHTML = html;
 
-    const savedPatches: unknown[] = [];
+    let currentPrefs = { ...DEFAULT_PREFERENCES };
+    let currentDiagnostics: DiagnosticsSnapshot = {
+      health: {
+        ok: false,
+        status: 'degraded',
+        apiVersion: '1',
+        device: 'cuda',
+        mode: 'local',
+        capabilities: {
+          windowedAudio: false,
+          sourceLangFilter: true,
+          cache: true,
+        },
+        errorCode: 'service_degraded',
+        errorMessage: 'Local service is degraded: yt-dlp or ffmpeg audio extractor is unavailable',
+      },
+      lastError: {
+        code: 'service_degraded',
+        message: 'Local service is degraded: yt-dlp or ffmpeg audio extractor is unavailable',
+        at: '2026-12-11T21:00:00.000Z',
+      },
+      preferencesNotice: CORRUPTED_PREFERENCES_NOTICE,
+      updatedAt: '2026-12-11T21:00:00.000Z',
+    };
+
+    const savedPatches: Array<Record<string, unknown>> = [];
     const sendMessageMock = vi.fn(
       (message: RuntimeRequestMessage, callback: (response: RuntimeResponse<unknown>) => void) => {
         if (message.type === 'GET_PREFERENCES') {
           callback({
             ok: true,
             data: {
-              preferences: DEFAULT_PREFERENCES,
+              preferences: currentPrefs,
               wasReset: true,
               notice: CORRUPTED_PREFERENCES_NOTICE,
             },
@@ -208,41 +268,31 @@ describe('Popup UI status and preferences controls', () => {
         if (message.type === 'GET_HEALTH') {
           callback({
             ok: true,
-            data: {
-              ok: false,
-              status: 'disconnected',
-              errorCode: 'service_unreachable',
-              errorMessage: 'Local companion service is offline',
-            } satisfies ProviderHealth,
+            data: currentDiagnostics.health,
           });
           return;
         }
         if (message.type === 'GET_DIAGNOSTICS') {
           callback({
             ok: true,
-            data: {
-              health: {
-                ok: false,
-                status: 'disconnected',
-                errorCode: 'service_unreachable',
-                errorMessage: 'Local companion service is offline',
-              },
-              lastError: {
-                code: 'service_unreachable',
-                message: 'Local companion service is offline',
-                at: '2026-12-11T21:00:00.000Z',
-              },
-              preferencesNotice: CORRUPTED_PREFERENCES_NOTICE,
-              updatedAt: '2026-12-11T21:00:00.000Z',
-            } satisfies DiagnosticsSnapshot,
+            data: currentDiagnostics,
+          });
+          return;
+        }
+        if (message.type === 'CLEAR_LAST_ERROR') {
+          currentDiagnostics = { ...currentDiagnostics, lastError: null };
+          callback({
+            ok: true,
+            data: currentDiagnostics,
           });
           return;
         }
         if (message.type === 'SAVE_PREFERENCES') {
-          savedPatches.push(message.payload);
+          savedPatches.push(message.payload as Record<string, unknown>);
+          currentPrefs = { ...currentPrefs, ...message.payload };
           callback({
             ok: true,
-            data: { ...DEFAULT_PREFERENCES, ...message.payload },
+            data: currentPrefs,
           });
         }
       },
@@ -258,27 +308,74 @@ describe('Popup UI status and preferences controls', () => {
     await initializePopup(document);
 
     expect(document.getElementById('preferences-notice')?.hidden).toBe(false);
-    expect(document.getElementById('preferences-notice')?.textContent).toBe(
-      CORRUPTED_PREFERENCES_NOTICE,
-    );
-    expect(document.getElementById('status-text')?.textContent).toBe('Disconnected');
-    expect(document.getElementById('last-error-text')?.textContent).toBe(
-      'Local companion service is offline',
+    expect(document.getElementById('status-text')?.textContent).toBe('Degraded');
+    expect(document.getElementById('device-text')?.textContent).toBe('CUDA GPU');
+    expect(document.getElementById('api-version-text')?.textContent).toBe('v1 (local)');
+    expect(document.getElementById('capabilities-row')?.hidden).toBe(false);
+    expect(document.getElementById('capabilities-list')?.textContent).toContain('Off: Audio_Only');
+    expect(document.getElementById('capabilities-list')?.textContent).toContain('OK: Lang filter');
+    expect(document.getElementById('last-error-code')?.textContent).toBe('service_degraded');
+    expect(document.getElementById('last-error-hint')?.textContent).toBe(
+      getErrorRecoveryHint('service_degraded'),
     );
 
+    // Clear error button dismisses the error panel.
+    const clearBtn = document.getElementById('clear-error-btn') as HTMLButtonElement;
+    clearBtn.click();
+    await flushMicrotasks();
+    expect(document.getElementById('last-error-row')?.hidden).toBe(true);
+
+    // Swap languages button swaps en <-> es and persists playback settings.
+    const swapBtn = document.getElementById('swap-langs-btn') as HTMLButtonElement;
+    swapBtn.click();
+    await flushMicrotasks();
+    expect((document.getElementById('source-lang-select') as HTMLSelectElement).value).toBe('es');
+    expect((document.getElementById('target-lang-select') as HTMLSelectElement).value).toBe('en');
+
+    // Selecting a custom non-default pair shows a non-blocking hint and saves.
     const sourceSelect = document.getElementById('source-lang-select') as HTMLSelectElement;
     sourceSelect.value = 'ja';
     sourceSelect.dispatchEvent(new Event('change'));
-    await Promise.resolve();
-    await Promise.resolve();
-
+    await flushMicrotasks();
+    expect(document.getElementById('language-pair-hint')?.hidden).toBe(false);
     expect(savedPatches).toContainEqual({
       enabled: true,
       sourceLang: 'ja',
-      targetLang: 'es',
+      targetLang: 'en',
       sourceOnly: true,
+      windowDurationSec: 30,
+      lookAheadWindows: 2,
     });
-    expect(document.getElementById('save-feedback')?.textContent).toBe('Preferences saved.');
+
+    // Updating look-ahead buffer persists the new integer value.
+    const lookAheadSelect = document.getElementById('look-ahead-select') as HTMLSelectElement;
+    lookAheadSelect.value = '3';
+    lookAheadSelect.dispatchEvent(new Event('change'));
+    await flushMicrotasks();
+    expect(savedPatches.at(-1)).toMatchObject({ lookAheadWindows: 3 });
+
+    // Rejects non-loopback serviceUrl inline without sending SAVE_PREFERENCES.
+    const countBeforeInvalidSubmit = savedPatches.length;
+    const urlInput = document.getElementById('service-url-input') as HTMLInputElement;
+    const tokenInput = document.getElementById('auth-token-input') as HTMLInputElement;
+    const form = document.getElementById('preferences-form') as HTMLFormElement;
+    urlInput.value = 'https://evil.example:8765';
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    await flushMicrotasks();
+    expect(urlInput.getAttribute('aria-invalid')).toBe('true');
+    expect(document.getElementById('service-url-error')?.hidden).toBe(false);
+    expect(savedPatches).toHaveLength(countBeforeInvalidSubmit);
+
+    // Accepts valid loopback serviceUrl and optional authToken on submit.
+    urlInput.value = 'http://127.0.0.1:9000/';
+    tokenInput.value = 'local-secret';
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    await flushMicrotasks();
+    expect(urlInput.getAttribute('aria-invalid')).toBeNull();
+    expect(savedPatches.at(-1)).toEqual({
+      serviceUrl: 'http://127.0.0.1:9000',
+      authToken: 'local-secret',
+    });
 
     vi.unstubAllGlobals();
   });

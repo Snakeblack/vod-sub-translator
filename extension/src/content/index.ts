@@ -43,17 +43,62 @@ function isPlaybackConfigUpdate(message: unknown): message is PlaybackConfigPort
   );
 }
 
+const RECONCILE_THROTTLE_MS = 150;
+
 class BackgroundRuntimeProvider implements SubtitleProvider {
   readonly id = 'chrome-runtime-bridge';
+  private requestCounter = 0;
 
   checkHealth(): Promise<ProviderHealth> {
     return sendBackgroundMessage<ProviderHealth>({ type: 'GET_HEALTH' });
   }
 
-  fetchWindow(request: WindowRequest): Promise<WindowResponse> {
-    return sendBackgroundMessage<WindowResponse>({
-      type: 'FETCH_WINDOW',
-      payload: request,
+  fetchWindow(request: WindowRequest, signal?: AbortSignal): Promise<WindowResponse> {
+    if (signal?.aborted) {
+      return Promise.reject(new ProviderError('aborted', 'Request was cancelled'));
+    }
+
+    this.requestCounter += 1;
+    const requestId = `tab-${Date.now()}-${this.requestCounter}`;
+
+    return new Promise<WindowResponse>((resolve, reject) => {
+      let settled = false;
+
+      const onAbort = (): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        void sendBackgroundMessage<{ cancelled: boolean }>({
+          type: 'CANCEL_WINDOW',
+          payload: { requestId },
+        }).catch(() => {
+          // Ignore best-effort cancellation failures if worker restarted.
+        });
+        reject(new ProviderError('aborted', 'Request was cancelled'));
+      };
+
+      signal?.addEventListener('abort', onAbort, { once: true });
+
+      void sendBackgroundMessage<WindowResponse>({
+        type: 'FETCH_WINDOW',
+        payload: request,
+        requestId,
+      })
+        .then((response) => {
+          signal?.removeEventListener('abort', onAbort);
+          if (!settled) {
+            settled = true;
+            resolve(response);
+          }
+        })
+        .catch((error: unknown) => {
+          signal?.removeEventListener('abort', onAbort);
+          if (!settled) {
+            settled = true;
+            reject(error);
+          }
+        });
     });
   }
 }
@@ -100,11 +145,19 @@ function bootstrapContentScript(): void {
   };
 
   const stopSession = (): void => {
+    const hadSession = activeSession !== null;
     activeSession?.destroy();
     activeSession = null;
     activeVodId = null;
     activeVideo = null;
     disconnectConfigPort();
+    if (hadSession) {
+      void sendBackgroundMessage<{ cancelledCount: number }>({
+        type: 'CANCEL_TAB_WINDOWS',
+      }).catch(() => {
+        // Ignore best-effort cleanup errors.
+      });
+    }
   };
 
   const reconcilePage = async (): Promise<void> => {
@@ -156,8 +209,19 @@ function bootstrapContentScript(): void {
     }
   };
 
+  let reconcileTimer: number | null = null;
+  const scheduleReconcile = (): void => {
+    if (reconcileTimer !== null) {
+      return;
+    }
+    reconcileTimer = window.setTimeout(() => {
+      reconcileTimer = null;
+      void reconcilePage();
+    }, RECONCILE_THROTTLE_MS);
+  };
+
   const observer = new MutationObserver(() => {
-    void reconcilePage();
+    scheduleReconcile();
   });
   observer.observe(document.documentElement, {
     childList: true,
@@ -166,6 +230,10 @@ function bootstrapContentScript(): void {
 
   window.addEventListener('popstate', () => {
     void reconcilePage();
+  });
+
+  window.addEventListener('pagehide', () => {
+    stopSession();
   });
 
   document.addEventListener('visibilitychange', () => {

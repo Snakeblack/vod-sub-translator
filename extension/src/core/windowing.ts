@@ -41,20 +41,32 @@ export function alignWindow(
 }
 
 /**
- * Returns the active window followed by look-ahead windows.
+ * Returns the active window followed by look-ahead windows, optionally clipped
+ * so windows starting at or beyond a known VOD duration are omitted.
  */
 export function getLookAheadWindows(
   timeSec: number,
   windowDurationSec: number = DEFAULT_WINDOW_DURATION_SEC,
   lookAheadCount: number = 1,
+  durationSec?: number,
 ): AlignedWindow[] {
   const safeAhead = Number.isInteger(lookAheadCount) && lookAheadCount >= 0 ? lookAheadCount : 0;
+  const hasKnownDuration =
+    durationSec !== undefined && Number.isFinite(durationSec) && durationSec > 0;
+
   const current = alignWindow(timeSec, windowDurationSec);
+  if (hasKnownDuration && current.windowStartSec >= durationSec) {
+    return [];
+  }
+
   const windows: AlignedWindow[] = [current];
 
   for (let offset = 1; offset <= safeAhead; offset += 1) {
     const windowIndex = current.windowIndex + offset;
     const windowStartSec = windowIndex * windowDurationSec;
+    if (hasKnownDuration && windowStartSec >= durationSec) {
+      break;
+    }
     windows.push({
       windowIndex,
       windowStartSec,

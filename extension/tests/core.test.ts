@@ -4,6 +4,7 @@ import {
   DEFAULT_PREFERENCES,
   PREFERENCES_STORAGE_KEY,
   applyPreferencesPatch,
+  isBuiltInTranslationPair,
   loadPreferences,
   normalizeLoopbackServiceUrl,
   parseStoredPreferences,
@@ -52,12 +53,19 @@ describe('windowing', () => {
     expect(() => alignWindow(10, 121)).toThrow(RangeError);
   });
 
-  it('computes active and look-ahead windows in order', () => {
+  it('computes active and look-ahead windows in order and clips beyond known VOD duration', () => {
     expect(getLookAheadWindows(32, 30, 2)).toEqual([
       { windowIndex: 1, windowStartSec: 30, windowEndSec: 60 },
       { windowIndex: 2, windowStartSec: 60, windowEndSec: 90 },
       { windowIndex: 3, windowStartSec: 90, windowEndSec: 120 },
     ]);
+
+    expect(getLookAheadWindows(32, 30, 3, 85)).toEqual([
+      { windowIndex: 1, windowStartSec: 30, windowEndSec: 60 },
+      { windowIndex: 2, windowStartSec: 60, windowEndSec: 90 },
+    ]);
+
+    expect(getLookAheadWindows(95, 30, 2, 90)).toEqual([]);
   });
 
   it('builds deterministic window cache keys and selects active cues by currentTime', () => {
@@ -113,12 +121,16 @@ describe('preferences persistence and schema compatibility', () => {
     expect(storage.data[PREFERENCES_STORAGE_KEY]).toBeUndefined();
   });
 
-  it('keeps backward compatibility for partial valid v1 preference records', () => {
+  it('keeps backward compatibility for pre-Phase-4 v1 preference records without lookAheadWindows', () => {
     const parsed = parseStoredPreferences({
       schemaVersion: 1,
       enabled: false,
       sourceLang: 'ja',
       targetLang: 'en',
+      sourceOnly: true,
+      serviceUrl: 'http://127.0.0.1:8765',
+      windowDurationSec: 30,
+      authToken: '',
     });
 
     expect(parsed.wasReset).toBe(false);
@@ -127,7 +139,20 @@ describe('preferences persistence and schema compatibility', () => {
       enabled: false,
       sourceLang: 'ja',
       targetLang: 'en',
+      lookAheadWindows: 2,
     });
+  });
+
+  it('validates lookAheadWindows bounds and built-in OPUS-MT pair checks', () => {
+    expect(parseStoredPreferences({ schemaVersion: 1, lookAheadWindows: 0 }).wasReset).toBe(false);
+    expect(parseStoredPreferences({ schemaVersion: 1, lookAheadWindows: 4 }).wasReset).toBe(false);
+    expect(parseStoredPreferences({ schemaVersion: 1, lookAheadWindows: -1 }).wasReset).toBe(true);
+    expect(parseStoredPreferences({ schemaVersion: 1, lookAheadWindows: 5 }).wasReset).toBe(true);
+    expect(parseStoredPreferences({ schemaVersion: 1, lookAheadWindows: 1.5 }).wasReset).toBe(true);
+
+    expect(isBuiltInTranslationPair('en', 'es')).toBe(true);
+    expect(isBuiltInTranslationPair('es', 'es')).toBe(true);
+    expect(isBuiltInTranslationPair('ja', 'es')).toBe(false);
   });
 
   it('resets corrupted, future-version, or unsafe serviceUrl records to defaults with notice', async () => {
@@ -141,6 +166,8 @@ describe('preferences persistence and schema compatibility', () => {
       { schemaVersion: 1, serviceUrl: 'http://0.0.0.0:8765' },
       { schemaVersion: 1, serviceUrl: 'http://127.0.0.1:8765/api' },
       { schemaVersion: 1, windowDurationSec: 999 },
+      { schemaVersion: 1, lookAheadWindows: 99 },
+      { schemaVersion: 1, lookAheadWindows: '2' },
     ];
 
     for (const badPayload of corruptedCases) {
@@ -163,12 +190,15 @@ describe('preferences persistence and schema compatibility', () => {
       sourceLang: 'fr',
       targetLang: 'es',
       sourceOnly: false,
+      lookAheadWindows: 3,
       authToken: 'secret-local-token',
     });
     expect(saved.sourceLang).toBe('fr');
+    expect(saved.lookAheadWindows).toBe(3);
     expect(saved.authToken).toBe('secret-local-token');
 
     const publicConfig = toPublicPlaybackPreferences(saved);
+    expect(publicConfig.lookAheadWindows).toBe(3);
     expect('authToken' in publicConfig).toBe(false);
     expect('serviceUrl' in publicConfig).toBe(false);
 

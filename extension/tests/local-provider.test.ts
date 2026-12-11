@@ -112,6 +112,33 @@ describe('LocalServiceProvider', () => {
     expect(forbidden.ok).toBe(false);
     expect(forbidden.status).toBe('error');
     expect(forbidden.errorCode).toBe('forbidden_origin');
+
+    const degradedProvider = new LocalServiceProvider({
+      serviceUrl: 'http://127.0.0.1:8765',
+      fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            status: 'degraded',
+            api_version: '1',
+            service_version: '0.1.0',
+            device: 'cpu',
+            mode: 'local',
+            default_window_sec: 30,
+            capabilities: {
+              windowed_audio: false,
+              source_lang_filter: true,
+              cache: true,
+            },
+          }),
+          { status: 200 },
+        ),
+      ),
+    });
+    const degraded = await degradedProvider.checkHealth();
+    expect(degraded.ok).toBe(false);
+    expect(degraded.status).toBe('degraded');
+    expect(degraded.errorCode).toBe('service_degraded');
+    expect(degraded.capabilities?.windowedAudio).toBe(false);
   });
 
   it('validates vod_id locally and exchanges snake_case /v1/windows contract', async () => {
@@ -221,6 +248,55 @@ describe('LocalServiceProvider', () => {
       }),
     ).rejects.toMatchObject({ code: 'timeout' });
   });
+
+  it('supports distinct healthTimeoutMs and windowTimeoutMs budgets', async () => {
+    const provider = new LocalServiceProvider({
+      serviceUrl: 'http://127.0.0.1:8765',
+      healthTimeoutMs: 15,
+      windowTimeoutMs: 200,
+      fetchImpl: (url, init) =>
+        new Promise<Response>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            if (String(url).endsWith('/v1/windows')) {
+              resolve(
+                new Response(
+                  JSON.stringify({
+                    api_version: '1',
+                    vod_id: '2345678901',
+                    window_start_sec: 0,
+                    window_end_sec: 30,
+                    source_lang: 'en',
+                    target_lang: 'es',
+                    source_only: true,
+                    cached: false,
+                    cues: [],
+                  }),
+                  { status: 200 },
+                ),
+              );
+            }
+          }, 40);
+          init?.signal?.addEventListener('abort', () => {
+            clearTimeout(timer);
+            reject(new Error('Aborted'));
+          });
+        }),
+    });
+
+    const health = await provider.checkHealth();
+    expect(health.ok).toBe(false);
+    expect(health.errorCode).toBe('timeout');
+
+    const windowRes = await provider.fetchWindow({
+      vodId: '2345678901',
+      windowStartSec: 0,
+      windowEndSec: 30,
+      sourceLang: 'en',
+      targetLang: 'es',
+      sourceOnly: true,
+    });
+    expect(windowRes.cues).toEqual([]);
+  });
 });
 
 describe('background controller security boundaries', () => {
@@ -292,6 +368,134 @@ describe('background controller security boundaries', () => {
 
     const popupHealth = await controller.handleMessage({ type: 'GET_HEALTH' }, { id: 'ext-id-1' });
     expect(popupHealth).toMatchObject({ ok: true, data: { ok: true, status: 'connected' } });
+  });
+
+  it('propagates end-to-end window cancellation with tab isolation and keeps aborts out of diagnostics', async () => {
+    const storage = new MemoryStorage();
+    let capturedSignal: AbortSignal | undefined;
+    let healthOk = false;
+
+    const cancellableProvider: SubtitleProvider = {
+      id: 'cancellable-fake',
+      async checkHealth(): Promise<ProviderHealth> {
+        return healthOk
+          ? { ok: true, status: 'connected', apiVersion: '1', device: 'cuda', mode: 'local' }
+          : {
+              ok: false,
+              status: 'disconnected',
+              errorCode: 'service_unreachable',
+              errorMessage: 'Offline',
+            };
+      },
+      fetchWindow(_request: WindowRequest, signal?: AbortSignal): Promise<WindowResponse> {
+        capturedSignal = signal;
+        return new Promise<WindowResponse>((_resolve, reject) => {
+          if (signal?.aborted) {
+            reject(new ProviderError('aborted', 'Request was cancelled'));
+            return;
+          }
+          signal?.addEventListener('abort', () => {
+            reject(new ProviderError('aborted', 'Request was cancelled'));
+          });
+        });
+      },
+    };
+
+    const controller = createBackgroundController({
+      runtimeId: 'ext-id-1',
+      storage,
+      createProvider: () => cancellableProvider,
+      now: () => '2026-12-11T21:10:00.000Z',
+    });
+
+    const fetchPromise = controller.handleMessage(
+      {
+        type: 'FETCH_WINDOW',
+        requestId: 'tab-req-1',
+        payload: {
+          vodId: '2345678901',
+          windowStartSec: 0,
+          windowEndSec: 30,
+          sourceLang: 'en',
+          targetLang: 'es',
+          sourceOnly: true,
+        },
+      },
+      { id: 'ext-id-1', tab: { id: 10 } },
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Another tab cannot cancel tab 10's request.
+    const crossTabCancel = await controller.handleMessage(
+      { type: 'CANCEL_WINDOW', payload: { requestId: 'tab-req-1' } },
+      { id: 'ext-id-1', tab: { id: 99 } },
+    );
+    expect(crossTabCancel).toMatchObject({ ok: false, error: { code: 'forbidden_context' } });
+    expect(capturedSignal?.aborted).toBe(false);
+
+    // Owning tab cancels its request cleanly.
+    const ownCancel = await controller.handleMessage(
+      { type: 'CANCEL_WINDOW', payload: { requestId: 'tab-req-1' } },
+      { id: 'ext-id-1', tab: { id: 10 } },
+    );
+    expect(ownCancel).toEqual({ ok: true, data: { cancelled: true } });
+    expect(capturedSignal?.aborted).toBe(true);
+
+    const fetchResult = await fetchPromise;
+    expect(fetchResult).toMatchObject({ ok: false, error: { code: 'aborted' } });
+
+    // User-initiated aborts must not pollute diagnostics.lastError.
+    const diagAfterAbort = await controller.handleMessage(
+      { type: 'GET_DIAGNOSTICS' },
+      { id: 'ext-id-1' },
+    );
+    expect(diagAfterAbort).toMatchObject({ ok: true, data: { lastError: null } });
+
+    // Tab disconnect / cancelTabRequests aborts all in-flight fetches for that tab.
+    const tabFetch2 = controller.handleMessage(
+      {
+        type: 'FETCH_WINDOW',
+        requestId: 'tab-req-2',
+        payload: {
+          vodId: '2345678901',
+          windowStartSec: 30,
+          windowEndSec: 60,
+          sourceLang: 'en',
+          targetLang: 'es',
+          sourceOnly: true,
+        },
+      },
+      { id: 'ext-id-1', tab: { id: 10 } },
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(controller.cancelTabRequests(10)).toBe(1);
+    expect(await tabFetch2).toMatchObject({ ok: false, error: { code: 'aborted' } });
+
+    // Offline health records lastError, CLEAR_LAST_ERROR is blocked from tabs, allowed from popup,
+    // and healthy GET_HEALTH clears stale recoverable connection errors.
+    await controller.handleMessage({ type: 'GET_HEALTH' }, { id: 'ext-id-1' });
+    const tabClear = await controller.handleMessage(
+      { type: 'CLEAR_LAST_ERROR' },
+      { id: 'ext-id-1', tab: { id: 10 } },
+    );
+    expect(tabClear).toMatchObject({ ok: false, error: { code: 'forbidden_context' } });
+
+    const popupClear = await controller.handleMessage(
+      { type: 'CLEAR_LAST_ERROR' },
+      { id: 'ext-id-1' },
+    );
+    expect(popupClear).toMatchObject({ ok: true, data: { lastError: null } });
+
+    await controller.handleMessage({ type: 'GET_HEALTH' }, { id: 'ext-id-1' });
+    healthOk = true;
+    await controller.handleMessage({ type: 'GET_HEALTH' }, { id: 'ext-id-1' });
+    const recoveredDiag = await controller.handleMessage(
+      { type: 'GET_DIAGNOSTICS' },
+      { id: 'ext-id-1' },
+    );
+    expect(recoveredDiag).toMatchObject({ ok: true, data: { lastError: null } });
   });
 
   it('enforces ADR 0004 and storage isolation: content scripts never call 127.0.0.1, fetch, or chrome.storage', () => {

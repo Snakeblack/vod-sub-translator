@@ -1,7 +1,10 @@
 import type { SubtitleProvider } from '../core/provider';
+import {
+  LookAheadWindowScheduler,
+  type SchedulerTimerApi,
+} from '../core/scheduler';
 import { findOverlayHostContainer } from '../core/twitch';
-import type { PublicPlaybackPreferences, SubtitleCue, WindowRequest } from '../core/types';
-import { alignWindow, buildWindowCacheKey, findActiveCues } from '../core/windowing';
+import type { PublicPlaybackPreferences, SubtitleCue } from '../core/types';
 
 export const OVERLAY_ATTRIBUTE = 'data-vst-overlay';
 
@@ -99,34 +102,44 @@ export interface OverlaySessionOptions {
   preferences: PublicPlaybackPreferences;
   doc?: Document;
   onError?: (error: unknown) => void;
+  seekDebounceMs?: number;
+  maxCachedWindows?: number;
+  initialBackoffMs?: number;
+  maxBackoffMs?: number;
+  timers?: SchedulerTimerApi;
 }
 
 /**
- * Coordinates Twitch <video> timeline events with SubtitleProvider windows
+ * Coordinates Twitch <video> timeline events with LookAheadWindowScheduler
  * and updates SubtitleOverlay without coupling to HTTP or Chrome APIs.
  */
 export class OverlaySession {
   private readonly video: HTMLVideoElement;
-  private readonly vodId: string;
-  private readonly provider: SubtitleProvider;
   private readonly doc: Document;
   private readonly overlay: SubtitleOverlay;
-  private readonly onError?: (error: unknown) => void;
-
-  private preferences: PublicPlaybackPreferences;
-  private readonly windowCache = new Map<string, SubtitleCue[]>();
-  private inFlightKey: string | null = null;
-  private inFlightController: AbortController | null = null;
+  private readonly scheduler: LookAheadWindowScheduler;
   private destroyed = false;
 
   constructor(options: OverlaySessionOptions) {
     this.video = options.video;
-    this.vodId = options.vodId;
-    this.provider = options.provider;
-    this.preferences = { ...options.preferences };
     this.doc = options.doc ?? options.video.ownerDocument;
     this.overlay = new SubtitleOverlay(this.doc);
-    this.onError = options.onError;
+    this.scheduler = new LookAheadWindowScheduler({
+      vodId: options.vodId,
+      provider: options.provider,
+      preferences: options.preferences,
+      seekDebounceMs: options.seekDebounceMs,
+      maxCachedWindows: options.maxCachedWindows,
+      initialBackoffMs: options.initialBackoffMs,
+      maxBackoffMs: options.maxBackoffMs,
+      timers: options.timers,
+      onActiveCuesChange: (cues) => {
+        if (!this.destroyed) {
+          this.overlay.renderCues(cues);
+        }
+      },
+      onError: options.onError,
+    });
   }
 
   get overlayElement(): HTMLDivElement {
@@ -138,95 +151,38 @@ export class OverlaySession {
       return;
     }
     this.overlay.mountForVideo(this.video);
+    this.scheduler.setDuration(this.video.duration);
     this.video.addEventListener('timeupdate', this.handleTimeUpdate);
-    this.video.addEventListener('seeking', this.handleSeek);
-    this.video.addEventListener('seeked', this.handleSeek);
+    this.video.addEventListener('seeking', this.handleSeeking);
+    this.video.addEventListener('seeked', this.handleSeeked);
+    this.video.addEventListener('loadedmetadata', this.handleDurationChange);
+    this.video.addEventListener('durationchange', this.handleDurationChange);
     this.doc.addEventListener('fullscreenchange', this.handleFullscreenChange);
     void this.syncToCurrentTime();
   }
 
   updatePreferences(next: PublicPlaybackPreferences): void {
-    const queryChanged =
-      next.sourceLang !== this.preferences.sourceLang ||
-      next.targetLang !== this.preferences.targetLang ||
-      next.sourceOnly !== this.preferences.sourceOnly ||
-      next.windowDurationSec !== this.preferences.windowDurationSec;
-
-    this.preferences = { ...next };
-
-    if (!this.preferences.enabled) {
-      this.abortInFlight();
-      this.overlay.clear();
+    if (this.destroyed) {
       return;
     }
-
-    if (queryChanged) {
-      this.abortInFlight();
-      this.windowCache.clear();
-      this.overlay.clear();
-    }
-
-    void this.syncToCurrentTime();
+    this.overlay.mountForVideo(this.video);
+    this.scheduler.updatePreferences(next);
   }
 
   async syncToCurrentTime(): Promise<void> {
-    if (this.destroyed || !this.preferences.enabled) {
-      this.overlay.clear();
+    if (this.destroyed) {
       return;
     }
-
     this.overlay.mountForVideo(this.video);
+    await this.scheduler.sync(this.video.currentTime, this.video.duration);
+  }
 
-    const currentTime = this.video.currentTime;
-    const aligned = alignWindow(currentTime, this.preferences.windowDurationSec);
-    const request: WindowRequest = {
-      vodId: this.vodId,
-      windowStartSec: aligned.windowStartSec,
-      windowEndSec: aligned.windowEndSec,
-      sourceLang: this.preferences.sourceLang,
-      targetLang: this.preferences.targetLang,
-      sourceOnly: this.preferences.sourceOnly,
-    };
-    const cacheKey = buildWindowCacheKey(request);
-
-    const cachedCues = this.windowCache.get(cacheKey);
-    if (cachedCues !== undefined) {
-      this.overlay.renderCues(findActiveCues(cachedCues, currentTime));
-      return;
+  retry(): Promise<void> {
+    if (this.destroyed) {
+      return Promise.resolve();
     }
-
-    if (this.inFlightKey === cacheKey) {
-      return;
-    }
-
-    this.abortInFlight();
-    const controller = new AbortController();
-    this.inFlightKey = cacheKey;
-    this.inFlightController = controller;
-
-    try {
-      const response = await this.provider.fetchWindow(request, controller.signal);
-      if (this.destroyed || controller.signal.aborted) {
-        return;
-      }
-      this.windowCache.set(cacheKey, response.cues);
-      if (this.inFlightController === controller) {
-        this.inFlightController = null;
-        this.inFlightKey = null;
-      }
-      this.overlay.renderCues(findActiveCues(response.cues, this.video.currentTime));
-    } catch (error) {
-      if (this.inFlightController === controller) {
-        this.inFlightController = null;
-        this.inFlightKey = null;
-      }
-      if (this.destroyed || controller.signal.aborted) {
-        return;
-      }
-      // Keep the Twitch video overlay completely clean on provider errors; diagnostics stay in popup.
-      this.overlay.clear();
-      this.onError?.(error);
-    }
+    this.overlay.mountForVideo(this.video);
+    return this.scheduler.retry();
   }
 
   destroy(): void {
@@ -234,30 +190,46 @@ export class OverlaySession {
       return;
     }
     this.destroyed = true;
-    this.abortInFlight();
+    this.scheduler.destroy();
     this.video.removeEventListener('timeupdate', this.handleTimeUpdate);
-    this.video.removeEventListener('seeking', this.handleSeek);
-    this.video.removeEventListener('seeked', this.handleSeek);
+    this.video.removeEventListener('seeking', this.handleSeeking);
+    this.video.removeEventListener('seeked', this.handleSeeked);
+    this.video.removeEventListener('loadedmetadata', this.handleDurationChange);
+    this.video.removeEventListener('durationchange', this.handleDurationChange);
     this.doc.removeEventListener('fullscreenchange', this.handleFullscreenChange);
     this.overlay.destroy();
-    this.windowCache.clear();
-  }
-
-  private abortInFlight(): void {
-    if (this.inFlightController) {
-      this.inFlightController.abort();
-      this.inFlightController = null;
-      this.inFlightKey = null;
-    }
   }
 
   private readonly handleTimeUpdate = (): void => {
     void this.syncToCurrentTime();
   };
 
-  private readonly handleSeek = (): void => {
-    this.overlay.clear();
-    void this.syncToCurrentTime();
+  private readonly handleSeeking = (): void => {
+    if (this.destroyed) {
+      return;
+    }
+    this.overlay.mountForVideo(this.video);
+    void this.scheduler.seek(this.video.currentTime, {
+      immediate: false,
+      durationSec: this.video.duration,
+    });
+  };
+
+  private readonly handleSeeked = (): void => {
+    if (this.destroyed) {
+      return;
+    }
+    this.overlay.mountForVideo(this.video);
+    void this.scheduler.seek(this.video.currentTime, {
+      immediate: true,
+      durationSec: this.video.duration,
+    });
+  };
+
+  private readonly handleDurationChange = (): void => {
+    if (!this.destroyed) {
+      this.scheduler.setDuration(this.video.duration);
+    }
   };
 
   private readonly handleFullscreenChange = (): void => {

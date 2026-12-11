@@ -29,13 +29,38 @@ export interface BackgroundDependencies {
   onPlaybackPreferencesChanged?: (preferences: PublicPlaybackPreferences) => void;
 }
 
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
+const MAX_IN_FLIGHT_PER_TAB = 8;
+const HEALTH_RECOVERABLE_ERROR_CODES: ReadonlySet<string> = new Set([
+  'not_checked',
+  'service_unreachable',
+  'timeout',
+  'health_failed',
+  'service_degraded',
+  'incompatible_api_version',
+  'unauthorized_client',
+  'unauthorized_token',
+  'forbidden_origin',
+  'forbidden_host',
+  'invalid_response',
+  'invalid_service_url',
+]);
+
+interface InFlightWindowEntry {
+  controller: AbortController;
+  tabId: number | undefined;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function isRuntimeRequestMessage(value: unknown): value is RuntimeRequestMessage {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'type' in value &&
-    typeof (value as { type: unknown }).type === 'string'
-  );
+  return isPlainRecord(value) && typeof value.type === 'string';
+}
+
+function isValidRequestId(value: unknown): value is string {
+  return typeof value === 'string' && REQUEST_ID_PATTERN.test(value);
 }
 
 export function createBackgroundController(deps: BackgroundDependencies): {
@@ -43,6 +68,7 @@ export function createBackgroundController(deps: BackgroundDependencies): {
     message: unknown,
     sender: BackgroundSenderLike,
   ) => Promise<RuntimeResponse<unknown>>;
+  cancelTabRequests: (tabId: number) => number;
 } {
   const createProvider =
     deps.createProvider ??
@@ -52,6 +78,9 @@ export function createBackgroundController(deps: BackgroundDependencies): {
         authToken: preferences.authToken,
       }));
   const now = deps.now ?? (() => new Date().toISOString());
+
+  const inFlightWindows = new Map<string, InFlightWindowEntry>();
+  let fallbackRequestCounter = 0;
 
   let diagnostics: DiagnosticsSnapshot = {
     health: {
@@ -64,6 +93,28 @@ export function createBackgroundController(deps: BackgroundDependencies): {
     preferencesNotice: null,
     updatedAt: null,
   };
+
+  function cancelTabRequests(tabId: number): number {
+    let cancelledCount = 0;
+    for (const [requestId, entry] of inFlightWindows) {
+      if (entry.tabId === tabId) {
+        inFlightWindows.delete(requestId);
+        entry.controller.abort();
+        cancelledCount += 1;
+      }
+    }
+    return cancelledCount;
+  }
+
+  function countInFlightForTab(tabId: number): number {
+    let count = 0;
+    for (const entry of inFlightWindows.values()) {
+      if (entry.tabId === tabId) {
+        count += 1;
+      }
+    }
+    return count;
+  }
 
   async function loadValidatedPreferences(): Promise<UserPreferences> {
     const loaded = await loadPreferences(deps.storage);
@@ -145,6 +196,15 @@ export function createBackgroundController(deps: BackgroundDependencies): {
               },
             };
           }
+          if (!isPlainRecord(message.payload)) {
+            return {
+              ok: false,
+              error: {
+                code: 'invalid_message',
+                message: 'SAVE_PREFERENCES requires a preferences object payload',
+              },
+            };
+          }
           const updated = await savePreferences(deps.storage, message.payload);
           diagnostics = {
             ...diagnostics,
@@ -162,16 +222,20 @@ export function createBackgroundController(deps: BackgroundDependencies): {
           const provider = createProvider(prefs);
           const health = await provider.checkHealth();
           const timestamp = now();
+          const nextLastError = health.ok
+            ? diagnostics.lastError &&
+              HEALTH_RECOVERABLE_ERROR_CODES.has(diagnostics.lastError.code)
+              ? null
+              : diagnostics.lastError
+            : {
+                code: health.errorCode ?? 'health_failed',
+                message: health.errorMessage ?? 'Local service unavailable',
+                at: timestamp,
+              };
           diagnostics = {
             ...diagnostics,
             health,
-            lastError: health.ok
-              ? diagnostics.lastError
-              : {
-                  code: health.errorCode ?? 'health_failed',
-                  message: health.errorMessage ?? 'Local service unavailable',
-                  at: timestamp,
-                },
+            lastError: nextLastError,
             updatedAt: timestamp,
           };
           return {
@@ -181,12 +245,126 @@ export function createBackgroundController(deps: BackgroundDependencies): {
         }
 
         case 'FETCH_WINDOW': {
-          const prefs = await loadValidatedPreferences();
-          const provider = createProvider(prefs);
-          const windowResponse = await provider.fetchWindow(message.payload);
+          if (!isPlainRecord(message.payload)) {
+            return {
+              ok: false,
+              error: {
+                code: 'invalid_message',
+                message: 'FETCH_WINDOW requires a window request payload',
+              },
+            };
+          }
+          const senderTabId = sender.tab?.id;
+          let requestKey: string;
+          if (message.requestId !== undefined) {
+            if (!isValidRequestId(message.requestId)) {
+              return {
+                ok: false,
+                error: {
+                  code: 'invalid_message',
+                  message: 'Invalid requestId format',
+                },
+              };
+            }
+            requestKey = message.requestId;
+          } else {
+            fallbackRequestCounter += 1;
+            requestKey = `bg-${fallbackRequestCounter}`;
+          }
+
+          if (inFlightWindows.has(requestKey)) {
+            return {
+              ok: false,
+              error: {
+                code: 'duplicate_request_id',
+                message: 'Window request ID is already in flight',
+              },
+            };
+          }
+
+          if (senderTabId !== undefined && countInFlightForTab(senderTabId) >= MAX_IN_FLIGHT_PER_TAB) {
+            return {
+              ok: false,
+              error: {
+                code: 'too_many_requests',
+                message: 'Too many concurrent window requests for this tab',
+              },
+            };
+          }
+
+          const controller = new AbortController();
+          inFlightWindows.set(requestKey, {
+            controller,
+            tabId: senderTabId,
+          });
+
+          try {
+            const prefs = await loadValidatedPreferences();
+            if (controller.signal.aborted) {
+              throw new ProviderError('aborted', 'Request was cancelled');
+            }
+            const provider = createProvider(prefs);
+            const windowResponse = await provider.fetchWindow(message.payload, controller.signal);
+            return {
+              ok: true,
+              data: windowResponse,
+            };
+          } finally {
+            const tracked = inFlightWindows.get(requestKey);
+            if (tracked?.controller === controller) {
+              inFlightWindows.delete(requestKey);
+            }
+          }
+        }
+
+        case 'CANCEL_WINDOW': {
+          const rawRequestId =
+            typeof message.payload === 'object' && message.payload !== null
+              ? (message.payload as { requestId?: unknown }).requestId
+              : undefined;
+          if (!isValidRequestId(rawRequestId)) {
+            return {
+              ok: false,
+              error: {
+                code: 'invalid_message',
+                message: 'CANCEL_WINDOW requires a valid requestId',
+              },
+            };
+          }
+
+          const entry = inFlightWindows.get(rawRequestId);
+          if (!entry) {
+            return {
+              ok: true,
+              data: { cancelled: false },
+            };
+          }
+
+          if (isFromTab && (sender.tab?.id === undefined || entry.tabId !== sender.tab.id)) {
+            return {
+              ok: false,
+              error: {
+                code: 'forbidden_context',
+                message: 'Cannot cancel requests owned by another tab',
+              },
+            };
+          }
+
+          inFlightWindows.delete(rawRequestId);
+          entry.controller.abort();
           return {
             ok: true,
-            data: windowResponse,
+            data: { cancelled: true },
+          };
+        }
+
+        case 'CANCEL_TAB_WINDOWS': {
+          const senderTabId = sender.tab?.id;
+          const cancelledCount =
+            senderTabId !== undefined ? cancelTabRequests(senderTabId) : 0;
+          return {
+            ok: true,
+            data: { cancelledCount },
           };
         }
 
@@ -207,6 +385,27 @@ export function createBackgroundController(deps: BackgroundDependencies): {
           };
         }
 
+        case 'CLEAR_LAST_ERROR': {
+          if (isFromTab) {
+            return {
+              ok: false,
+              error: {
+                code: 'forbidden_context',
+                message: 'Diagnostics can only be cleared from extension pages',
+              },
+            };
+          }
+          diagnostics = {
+            ...diagnostics,
+            lastError: null,
+            updatedAt: now(),
+          };
+          return {
+            ok: true,
+            data: diagnostics,
+          };
+        }
+
         default:
           return {
             ok: false,
@@ -217,6 +416,15 @@ export function createBackgroundController(deps: BackgroundDependencies): {
           };
       }
     } catch (error) {
+      if (error instanceof ProviderError && error.code === 'aborted') {
+        return {
+          ok: false,
+          error: {
+            code: 'aborted',
+            message: error.message,
+          },
+        };
+      }
       const code = error instanceof ProviderError ? error.code : 'background_error';
       const errorMessage = error instanceof Error ? error.message : 'Unexpected background error';
       diagnostics = {
@@ -238,7 +446,7 @@ export function createBackgroundController(deps: BackgroundDependencies): {
     }
   }
 
-  return { handleMessage };
+  return { handleMessage, cancelTabRequests };
 }
 
 function registerChromeBackground(): void {
@@ -268,19 +476,6 @@ function registerChromeBackground(): void {
     }
   };
 
-  if (chrome.runtime.onConnect) {
-    chrome.runtime.onConnect.addListener((port) => {
-      if (port.name !== PLAYBACK_CONFIG_PORT_NAME || port.sender?.id !== chrome.runtime.id) {
-        port.disconnect();
-        return;
-      }
-      playbackPorts.add(port);
-      port.onDisconnect.addListener(() => {
-        playbackPorts.delete(port);
-      });
-    });
-  }
-
   const controller = createBackgroundController({
     runtimeId: chrome.runtime.id,
     storage: {
@@ -289,6 +484,23 @@ function registerChromeBackground(): void {
     },
     onPlaybackPreferencesChanged: broadcastPlaybackConfig,
   });
+
+  if (chrome.runtime.onConnect) {
+    chrome.runtime.onConnect.addListener((port) => {
+      if (port.name !== PLAYBACK_CONFIG_PORT_NAME || port.sender?.id !== chrome.runtime.id) {
+        port.disconnect();
+        return;
+      }
+      const tabId = port.sender?.tab?.id;
+      playbackPorts.add(port);
+      port.onDisconnect.addListener(() => {
+        playbackPorts.delete(port);
+        if (tabId !== undefined) {
+          controller.cancelTabRequests(tabId);
+        }
+      });
+    });
+  }
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     void controller.handleMessage(message, sender).then(sendResponse);
