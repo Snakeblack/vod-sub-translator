@@ -62,7 +62,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '403':
-          description: Disallowed Origin or Host header
+          description: Disallowed Origin/Host header, or private/subscriber-only/restricted Twitch VOD (vod_unavailable)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Twitch VOD was not found or has been deleted (vod_not_found)
           content:
             application/json:
               schema:
@@ -75,6 +81,24 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '500':
           description: Unexpected local service error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: Upstream Twitch or bounded Audio_Only extraction failure (audio_extraction_failed)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Required local extractor tools (yt-dlp/ffmpeg) are unavailable (extractor_unavailable)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '504':
+          description: Audio stream resolution or window extraction timed out (audio_extraction_timeout)
           content:
             application/json:
               schema:

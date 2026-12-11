@@ -9,3 +9,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Create Phase 1 walking skeleton: MV3 extension scaffold, local /v1 HTTP service scaffold, OpenAPI contract, SubtitleProvider port, status popup, and synced Twitch overlay (1-walking-skeleton)
+- Replace Phase 1 stub window response with bounded Audio_Only yt-dlp/ffmpeg extraction (shell=False), guaranteed ephemeral temp cleanup, persistent disk subtitle cache, and structured phase-timing logs (2-audio-window-cache)

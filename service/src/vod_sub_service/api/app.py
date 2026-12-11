@@ -35,6 +35,13 @@ from vod_sub_service.api.security import (
     is_valid_auth_token,
     is_valid_client_header,
 )
+from vod_sub_service.audio.extractor import (
+    AudioExtractionError,
+    ExtractorConfig,
+    SubprocessAudioExtractor,
+)
+from vod_sub_service.cache.subtitle_cache import CacheConfig, DiskSubtitleCache
+from vod_sub_service.provider import LocalWindowProvider, ProviderHealthSnapshot
 
 logger = logging.getLogger("vod_sub_service.api")
 
@@ -47,6 +54,18 @@ class WindowProvider(Protocol):
 
 class StubWindowProvider:
     """Deterministic Phase 1 walking-skeleton provider returning structured sample cues."""
+
+    def get_health(self) -> ProviderHealthSnapshot:
+        return ProviderHealthSnapshot(
+            status="ok",
+            device="cpu",
+            mode="stub",
+            capabilities=HealthCapabilities(
+                windowed_audio=False,
+                source_lang_filter=True,
+                cache=False,
+            ),
+        )
 
     def get_window(self, request: WindowRequest) -> WindowResponse:
         duration = request.window_end_sec - request.window_start_sec
@@ -121,13 +140,36 @@ def _log_request(
     logger.info(json.dumps(record, separators=(",", ":")))
 
 
+def _resolve_provider_health(provider: WindowProvider) -> ProviderHealthSnapshot:
+    get_health_fn = getattr(provider, "get_health", None)
+    if callable(get_health_fn):
+        snapshot = get_health_fn()
+        if isinstance(snapshot, ProviderHealthSnapshot):
+            return snapshot
+    return ProviderHealthSnapshot(
+        status="ok",
+        device="cpu",
+        mode="stub",
+        capabilities=HealthCapabilities(
+            windowed_audio=False,
+            source_lang_filter=False,
+            cache=False,
+        ),
+    )
+
+
 def create_app(
     settings: SecuritySettings | None = None,
     window_provider: WindowProvider | None = None,
+    extractor_config: ExtractorConfig | None = None,
+    cache_config: CacheConfig | None = None,
 ) -> FastAPI:
     """Build the FastAPI app with strict loopback/Origin/header enforcement."""
     effective_settings = settings or SecuritySettings()
-    provider = window_provider or StubWindowProvider()
+    provider = window_provider or LocalWindowProvider(
+        extractor=SubprocessAudioExtractor(config=extractor_config),
+        cache=DiskSubtitleCache(config=cache_config),
+    )
 
     app = FastAPI(
         title="vod-sub-translator Local Service",
@@ -289,6 +331,18 @@ def create_app(
             allowed_origin=getattr(request.state, "validated_origin", None),
         )
 
+    @app.exception_handler(AudioExtractionError)
+    async def audio_extraction_exception_handler(
+        request: Request,
+        exc: AudioExtractionError,
+    ) -> JSONResponse:
+        return _error_json(
+            status_code=exc.http_status,
+            code=exc.code,
+            message=exc.message,
+            allowed_origin=getattr(request.state, "validated_origin", None),
+        )
+
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(
         request: Request,
@@ -305,18 +359,15 @@ def create_app(
 
     @app.get("/v1/health", response_model=HealthResponse)
     def get_health() -> HealthResponse:
+        health = _resolve_provider_health(provider)
         return HealthResponse(
-            status="ok",
+            status=health.status,
             api_version=API_VERSION,
             service_version=SERVICE_VERSION,
-            device="cpu",
-            mode="stub",
+            device=health.device,
+            mode=health.mode,
             default_window_sec=DEFAULT_WINDOW_DURATION_SEC,
-            capabilities=HealthCapabilities(
-                windowed_audio=False,
-                source_lang_filter=True,
-                cache=False,
-            ),
+            capabilities=health.capabilities,
         )
 
     @app.post("/v1/windows", response_model=WindowResponse)

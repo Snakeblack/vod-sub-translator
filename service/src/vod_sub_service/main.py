@@ -9,6 +9,8 @@ import uvicorn
 
 from vod_sub_service.api.app import create_app
 from vod_sub_service.api.security import SecuritySettings
+from vod_sub_service.audio.extractor import ExtractorConfig
+from vod_sub_service.cache.subtitle_cache import CacheConfig
 
 
 def configure_logging() -> None:
@@ -24,7 +26,13 @@ def run() -> None:
     """Start the FastAPI service strictly on 127.0.0.1."""
     configure_logging()
     settings = SecuritySettings.from_env()
-    app = create_app(settings=settings)
+    extractor_config = ExtractorConfig.from_env()
+    cache_config = CacheConfig.from_env()
+    app = create_app(
+        settings=settings,
+        extractor_config=extractor_config,
+        cache_config=cache_config,
+    )
     uvicorn.run(
         app,
         host=settings.host,
