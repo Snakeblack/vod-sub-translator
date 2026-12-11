@@ -1,0 +1,297 @@
+{
+  "schema": "ospec-knowledge-map/v2",
+  "profile": "product",
+  "slots": [
+    {
+      "id": "business.problem",
+      "dimension": "business",
+      "state": "confirmed",
+      "decisions": [
+        "system-boundaries"
+      ],
+      "source": {
+        "kind": "user",
+        "ref": "Round 1: MVP enfocado en VODs de Twitch con subtítulos sincronizados traducidos únicamente del idioma origen al destino (omitiendo otros idiomas); directos en vivo y otras plataformas posibles más adelante."
+      }
+    },
+    {
+      "id": "business.goals",
+      "dimension": "business",
+      "state": "confirmed",
+      "decisions": [
+        "test-strategy"
+      ],
+      "source": {
+        "kind": "user",
+        "ref": "Round 1: Éxito del MVP = abrir un VOD largo de Twitch, elegir inglés->español y ver subtítulos sincronizados (incluida pantalla completa) sin bajar el vídeo entero, filtrando tramos en español y resincronizando al saltar."
+      }
+    },
+    {
+      "id": "business.constraints",
+      "dimension": "business",
+      "state": "confirmed",
+      "decisions": [
+        "trust-boundaries",
+        "technology-choice"
+      ],
+      "source": {
+        "kind": "user",
+        "ref": "Round 1: Coste $0 y 100% local en MVP (sin enviar audio a terceros), Brave/Chrome MV3 en Linux con GPU NVIDIA, solo stream público del VOD."
+      }
+    },
+    {
+      "id": "functional.actors",
+      "dimension": "functional",
+      "state": "confirmed",
+      "decisions": [
+        "system-boundaries"
+      ],
+      "source": {
+        "kind": "user",
+        "ref": "Round 6: Actor humano = espectador de VODs de Twitch en Brave/Chrome; sistemas externos = reproductor web de Twitch (DOM y pista pública Audio_Only HLS) y entorno local con GPU para inferencia."
+      }
+    },
+    {
+      "id": "functional.capabilities",
+      "dimension": "functional",
+      "state": "confirmed",
+      "decisions": [
+        "system-boundaries"
+      ],
+      "source": {
+        "kind": "user",
+        "ref": "Round 6: MVP = 1) Activar/desactivar en VODs de Twitch, 2) Selector de idioma origen/destino + modo solo idioma origen, 3) Procesamiento por ventanas adelantadas sobre Audio_Only con caché, 4) Overlay sincronizado a currentTime (incl. pantalla completa y saltos) + estado del servicio local."
+      }
+    },
+    {
+      "id": "functional.exclusions",
+      "dimension": "functional",
+      "state": "confirmed",
+      "decisions": [
+        "system-boundaries"
+      ],
+      "source": {
+        "kind": "user",
+        "ref": "Round 6: Fuera del MVP = fallback B en navegador (WebGPU/ONNX), proveedor C en la nube (APIs), directos en vivo, otras plataformas (YouTube), separación de voces solapadas y VODs solo-suscriptores/privados."
+      }
+    },
+    {
+      "id": "team.shape",
+      "dimension": "team",
+      "state": "confirmed",
+      "decisions": [
+        "deployment-topology",
+        "technology-choice"
+      ],
+      "source": {
+        "kind": "user",
+        "ref": "Round 2: Desarrollador individual senior (size: solo, experience: senior), arquitectura simple sin infraestructura extra."
+      }
+    },
+    {
+      "id": "team.production-owner",
+      "dimension": "team",
+      "state": "confirmed",
+      "decisions": [
+        "operability"
+      ],
+      "source": {
+        "kind": "user",
+        "ref": "Round 2: El mismo autor mantiene releases; cada usuario ejecuta su servicio local en el MVP (sin servidores compartidos ni soporte 24/7)."
+      }
+    },
+    {
+      "id": "quality.drivers",
+      "dimension": "quality",
+      "state": "confirmed",
+      "decisions": [
+        "system-boundaries",
+        "deployment-topology"
+      ],
+      "source": {
+        "kind": "user",
+        "ref": "Round 3: Prioridad: 1) Precisión filtrado de idioma y sincronización con reproductor (incl. saltos), 2) Arranque rápido por ventanas sin bajar el VOD entero, 3) Intercambiabilidad de motor (A->fallback B->futuro C), 4) Degradación limpia si el servicio local no responde (sin romper Twitch). Sin medidas numéricas fijadas."
+      }
+    },
+    {
+      "id": "architecture.boundaries",
+      "dimension": "architecture",
+      "state": "confirmed",
+      "decisions": [
+        "system-boundaries",
+        "integration-style"
+      ],
+      "source": {
+        "kind": "user",
+        "ref": "Round 4: Dos componentes desacoplados con puerto de proveedor intercambiable en la extensión (A local en MVP, fallback B navegador después, C cloud fuera de MVP). La extensión gestiona UI/reproductor/ventanas; el servicio local A resuelve tramo Audio_Only, transcribe multilingüe, filtra idioma origen y traduce."
+      }
+    },
+    {
+      "id": "architecture.data",
+      "dimension": "architecture",
+      "state": "confirmed",
+      "decisions": [
+        "data-ownership"
+      ],
+      "source": {
+        "kind": "user",
+        "ref": "Round 4: Extensión es dueña única de preferencias (chrome.storage.local); servicio local es dueño único de la caché de subtítulos en disco por (vod_id, idiomas, ventana) y borra los fragmentos de audio temporales tras procesarlos."
+      }
+    },
+    {
+      "id": "architecture.integration",
+      "dimension": "architecture",
+      "state": "confirmed",
+      "decisions": [
+        "integration-style",
+        "contract-evolution"
+      ],
+      "source": {
+        "kind": "user",
+        "ref": "Round 4: Contrato HTTP + JSON versionado (/v1/...) sobre 127.0.0.1 invocado exclusivamente desde el background service worker de la extensión (evita Brave Shields/PNA), con /v1/health para detectar disponibilidad y futuro fallback a B."
+      }
+    },
+    {
+      "id": "architecture.deployment",
+      "dimension": "architecture",
+      "state": "confirmed",
+      "decisions": [
+        "deployment-topology"
+      ],
+      "source": {
+        "kind": "user",
+        "ref": "Round 4: Extensión desempaquetada en Brave/Chrome + servicio local en Linux por CLI o systemd --user ligado únicamente a 127.0.0.1."
+      }
+    },
+    {
+      "id": "architecture.trust",
+      "dimension": "architecture",
+      "state": "confirmed",
+      "decisions": [
+        "trust-boundaries"
+      ],
+      "source": {
+        "kind": "user",
+        "ref": "Round 9: Escuchar solo en 127.0.0.1, aceptar únicamente IDs numéricos de VOD de Twitch (nunca URLs arbitrarias ni shell=True), validar Origin (solo extensión / sin CORS abierto), exigir cabecera custom o token local opcional, sin leer cookies ni credenciales de Twitch."
+      }
+    },
+    {
+      "id": "technology.stack",
+      "dimension": "technology",
+      "state": "confirmed",
+      "decisions": [
+        "technology-choice"
+      ],
+      "source": {
+        "kind": "user",
+        "ref": "Round 7: Extensión MV3 en TypeScript + Vite + Vitest (pnpm, sin framework pesado); servicio local A en Python 3.12 (uv) + FastAPI + yt-dlp/ffmpeg + faster-whisper (GPU) + traductor neuronal local (CTranslate2/NLLB u OPUS-MT) + pytest."
+      }
+    },
+    {
+      "id": "technology.licenses",
+      "dimension": "technology",
+      "state": "confirmed",
+      "decisions": [
+        "technology-choice"
+      ],
+      "source": {
+        "kind": "user",
+        "ref": "Round 7: Proyecto bajo licencia MIT; dependencias de código permisivas (MIT/Apache-2.0/BSD) y revisión explícita de licencias de pesos de modelos antes de uso comercial o publicación en tienda."
+      }
+    },
+    {
+      "id": "operation.observability",
+      "dimension": "operation",
+      "state": "confirmed",
+      "decisions": [
+        "operability"
+      ],
+      "source": {
+        "kind": "user",
+        "ref": "Round 8: Logs estructurados en stdout/journald del servicio local (tiempos por fase y errores por VOD/ventana) + estado diagnóstico en popup (conexión, GPU/CPU, último error)."
+      }
+    },
+    {
+      "id": "operation.backup",
+      "dimension": "operation",
+      "state": "n/a",
+      "decisions": [
+        "data-ownership",
+        "operability"
+      ],
+      "reason": "Todos los datos locales son regenerables (caché de subtítulos derivada del VOD) o preferencias locales mínimas reconfigurables."
+    },
+    {
+      "id": "delivery.environments",
+      "dimension": "delivery",
+      "state": "confirmed",
+      "decisions": [
+        "delivery-target",
+        "deployment-topology"
+      ],
+      "source": {
+        "kind": "user",
+        "ref": "Round 5: MVP en entorno local (extensión desempaquetada en Brave/Chrome + servicio local Linux). Futuro: empaquetado .zip / Chrome Web Store cuando entre el fallback B."
+      }
+    },
+    {
+      "id": "delivery.versioning",
+      "dimension": "delivery",
+      "state": "confirmed",
+      "decisions": [
+        "contract-evolution",
+        "delivery-target"
+      ],
+      "source": {
+        "kind": "user",
+        "ref": "Round 5: SemVer en monorepo + contrato HTTP versionado en ruta (/v1/...) con compatibilidad hacia atrás y validación de api_version en /v1/health."
+      }
+    }
+  ],
+  "quality_scenarios": [
+    {
+      "id": "language-filter-sync",
+      "origin": "Espectador en un VOD de Twitch con audio mezclado (idioma del streamer y vídeo en otro idioma)",
+      "stimulus": "Reproduce el VOD o salta a otra posición en la barra temporal con el modo solo idioma origen activo",
+      "environment": "Operación normal en Brave/Chrome sobre un VOD público de Twitch con servicio local en GPU",
+      "artifact": "Pipeline de transcripción/filtrado/traducción y overlay sincronizado del reproductor",
+      "response": "Solo se muestran subtítulos traducidos de los segmentos detectados en el idioma origen, alineados con video.currentTime (incluida pantalla completa) y priorizando la nueva ventana tras un salto",
+      "fitness": {
+        "description": "Pruebas unitarias de filtrado por idioma y sincronización de cues tras saltos + verificación manual sobre un VOD multilingüe real de Twitch."
+      }
+    },
+    {
+      "id": "windowed-fast-start",
+      "origin": "Espectador que abre un VOD largo de Twitch (varias horas)",
+      "stimulus": "Activa los subtítulos traducidos en la posición actual del reproductor",
+      "environment": "Conexión doméstica normal y servicio local en GPU sin caché previa del VOD",
+      "artifact": "Planificador de ventanas adelantadas (look-ahead) y extractor de pista Audio_Only",
+      "response": "El sistema descarga y procesa únicamente las ventanas de audio necesarias alrededor de la posición actual (sin descargar vídeo ni el VOD completo) y reutiliza la caché local al retroceder",
+      "fitness": {
+        "description": "Pruebas de integración que comprueban extracción acotada a la ventana solicitada, ausencia de descarga de vídeo y aciertos de caché al repetir ventana."
+      }
+    },
+    {
+      "id": "provider-swappability",
+      "origin": "Mantenedor que incorpora el fallback en navegador (B) o un futuro proveedor cloud (C)",
+      "stimulus": "Añade o cambia el proveedor de subtítulos detrás del puerto común",
+      "environment": "Evolución del producto tras el MVP",
+      "artifact": "Puerto de proveedor de subtítulos en la extensión y contrato versionado /v1",
+      "response": "La extensión selecciona el proveedor disponible (A local primero, fallback B si A no responde en /v1/health) sin modificar el overlay del reproductor ni el planificador de ventanas",
+      "fitness": {
+        "description": "Revisión de fronteras de módulos y pruebas de contrato con implementaciones dobles del puerto de proveedor sin acoplar el overlay ni el planificador a HTTP local."
+      }
+    },
+    {
+      "id": "graceful-degradation",
+      "origin": "Servicio local detenido, ocupado o fallo puntual de red/Twitch en una ventana",
+      "stimulus": "La extensión solicita /v1/health o una ventana de subtítulos y recibe error o timeout",
+      "environment": "Reproducción activa de un VOD en Brave/Chrome (con Brave Shields activo)",
+      "artifact": "Background service worker, popup de diagnóstico y overlay del reproductor",
+      "response": "El reproductor de Twitch continúa reproduciendo sin bloqueos ni errores invasivos; el popup refleja el estado desconectado o el último error con acción recuperable y los fragmentos temporales no dejan residuos",
+      "fitness": {
+        "description": "Pruebas unitarias y de integración simulando servicio caído, timeouts y errores 5xx, verificando limpieza de temporales y estabilidad del reproductor."
+      }
+    }
+  ]
+}

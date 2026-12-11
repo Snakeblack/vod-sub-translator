@@ -1,0 +1,30 @@
+team:
+  size: solo
+  experience: senior
+checks:
+  test: pnpm --dir extension test && uv run --project service pytest
+  lint: pnpm --dir extension lint && uv run --project service ruff check .
+  typecheck: pnpm --dir extension typecheck
+contracts:
+  documents:
+    - contracts/local-service-v1.openapi.yaml
+impact:
+  stack:
+    - node
+    - python
+  public_contract:
+    - contracts/**
+    - service/src/vod_sub_service/api/**
+    - extension/src/core/provider.ts
+  persistent_data:
+    - service/src/vod_sub_service/cache/**
+    - extension/src/core/preferences.ts
+  security_boundary:
+    - service/src/vod_sub_service/api/security.py
+    - extension/src/background/**
+    - extension/public/manifest.json
+delivery:
+  branching: serial
+  changelog: CHANGELOG.md
+  release: per-change
+  language: en
