@@ -41,7 +41,14 @@ from vod_sub_service.audio.extractor import (
     SubprocessAudioExtractor,
 )
 from vod_sub_service.cache.subtitle_cache import CacheConfig, DiskSubtitleCache
-from vod_sub_service.provider import LocalWindowProvider, ProviderHealthSnapshot
+from vod_sub_service.pipeline.config import PipelineConfig
+from vod_sub_service.pipeline.processor import MultilingualPipelineProcessor
+from vod_sub_service.pipeline.types import PipelineError
+from vod_sub_service.provider import (
+    AudioWindowProcessor,
+    LocalWindowProvider,
+    ProviderHealthSnapshot,
+)
 
 logger = logging.getLogger("vod_sub_service.api")
 
@@ -163,12 +170,15 @@ def create_app(
     window_provider: WindowProvider | None = None,
     extractor_config: ExtractorConfig | None = None,
     cache_config: CacheConfig | None = None,
+    pipeline_config: PipelineConfig | None = None,
+    window_processor: AudioWindowProcessor | None = None,
 ) -> FastAPI:
     """Build the FastAPI app with strict loopback/Origin/header enforcement."""
     effective_settings = settings or SecuritySettings()
     provider = window_provider or LocalWindowProvider(
         extractor=SubprocessAudioExtractor(config=extractor_config),
         cache=DiskSubtitleCache(config=cache_config),
+        processor=window_processor or MultilingualPipelineProcessor(config=pipeline_config),
     )
 
     app = FastAPI(
@@ -335,6 +345,18 @@ def create_app(
     async def audio_extraction_exception_handler(
         request: Request,
         exc: AudioExtractionError,
+    ) -> JSONResponse:
+        return _error_json(
+            status_code=exc.http_status,
+            code=exc.code,
+            message=exc.message,
+            allowed_origin=getattr(request.state, "validated_origin", None),
+        )
+
+    @app.exception_handler(PipelineError)
+    async def pipeline_exception_handler(
+        request: Request,
+        exc: PipelineError,
     ) -> JSONResponse:
         return _error_json(
             status_code=exc.http_status,

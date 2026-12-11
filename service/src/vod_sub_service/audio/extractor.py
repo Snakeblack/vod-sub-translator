@@ -27,6 +27,7 @@ DEFAULT_STREAM_URL_TTL_SEC = 300.0
 DEFAULT_STREAM_URL_CACHE_MAX_ENTRIES = 64
 DEFAULT_AUDIO_SAMPLE_RATE_HZ = 16000
 DEFAULT_AUDIO_CHANNELS = 1
+MAX_WINDOW_OVERLAP_SEC = 5.0
 AUDIO_FORMAT_SELECTOR = "Audio_Only/bestaudio[vcodec=none]"
 FFMPEG_PROTOCOL_WHITELIST = "https,tls,tcp,crypto"
 MAX_STREAM_URL_LENGTH = 4096
@@ -236,6 +237,14 @@ class ExtractedAudioWindow:
     resolve_url_ms: float
     extract_audio_ms: float
     stream_url_cached: bool
+    extract_start_sec: float | None = None
+    extract_end_sec: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.extract_start_sec is None:
+            object.__setattr__(self, "extract_start_sec", self.window_start_sec)
+        if self.extract_end_sec is None:
+            object.__setattr__(self, "extract_end_sec", self.window_end_sec)
 
 
 class AudioExtractor(Protocol):
@@ -248,6 +257,8 @@ class AudioExtractor(Protocol):
         vod_id: str,
         window_start_sec: float,
         window_end_sec: float,
+        *,
+        overlap_sec: float = 0.0,
     ) -> AbstractContextManager[ExtractedAudioWindow]: ...
 
 
@@ -306,19 +317,33 @@ def validate_resolved_stream_url(raw_output: str) -> str:
     return url
 
 
-def _validate_window_bounds(window_start_sec: float, window_end_sec: float) -> float:
-    if isinstance(window_start_sec, bool) or isinstance(window_end_sec, bool):
+def _validate_window_bounds(
+    window_start_sec: float,
+    window_end_sec: float,
+    overlap_sec: float = 0.0,
+) -> tuple[float, float, float]:
+    if (
+        isinstance(window_start_sec, bool)
+        or isinstance(window_end_sec, bool)
+        or isinstance(overlap_sec, bool)
+    ):
         raise ValueError("Window bounds must be finite numbers")
     start = float(window_start_sec)
     end = float(window_end_sec)
-    if not math.isfinite(start) or not math.isfinite(end):
+    overlap = float(overlap_sec)
+    if not math.isfinite(start) or not math.isfinite(end) or not math.isfinite(overlap):
         raise ValueError("Window bounds must be finite numbers")
     if start < 0 or end <= start:
         raise ValueError("window_end_sec must be greater than window_start_sec >= 0")
     duration = end - start
     if duration > MAX_WINDOW_DURATION_SEC:
         raise ValueError(f"Window duration must not exceed {int(MAX_WINDOW_DURATION_SEC)} seconds")
-    return duration
+    if overlap < 0.0 or overlap > MAX_WINDOW_OVERLAP_SEC:
+        raise ValueError(f"overlap_sec must be between 0.0 and {MAX_WINDOW_OVERLAP_SEC}")
+    extract_start = round(max(0.0, start - overlap), 3)
+    extract_end = round(end + overlap, 3)
+    extract_duration = round(extract_end - extract_start, 3)
+    return extract_start, extract_end, extract_duration
 
 
 def _classify_ytdlp_error(stderr: str) -> AudioExtractionError:
@@ -522,10 +547,16 @@ class SubprocessAudioExtractor:
         vod_id: str,
         window_start_sec: float,
         window_end_sec: float,
+        *,
+        overlap_sec: float = 0.0,
     ) -> Iterator[ExtractedAudioWindow]:
         """Extract one bounded Audio_Only WAV window and unconditionally delete temp files."""
         build_twitch_vod_url(vod_id)
-        duration_sec = _validate_window_bounds(window_start_sec, window_end_sec)
+        extract_start_sec, extract_end_sec, extract_duration_sec = _validate_window_bounds(
+            window_start_sec,
+            window_end_sec,
+            overlap_sec=overlap_sec,
+        )
         temp_root_str = self._prepare_temp_root()
         window_dir = Path(tempfile.mkdtemp(prefix="vst-audio-", dir=temp_root_str)).resolve()
         output_wav_path = window_dir / "window.wav"
@@ -535,8 +566,8 @@ class SubprocessAudioExtractor:
             try:
                 extract_audio_ms = self._run_ffmpeg_extract(
                     stream_url=stream_url,
-                    window_start_sec=window_start_sec,
-                    duration_sec=duration_sec,
+                    window_start_sec=extract_start_sec,
+                    duration_sec=extract_duration_sec,
                     output_wav_path=output_wav_path,
                 )
             except AudioExtractionFailedError:
@@ -552,8 +583,8 @@ class SubprocessAudioExtractor:
                 resolve_url_ms += refresh_ms
                 extract_audio_ms = self._run_ffmpeg_extract(
                     stream_url=stream_url,
-                    window_start_sec=window_start_sec,
-                    duration_sec=duration_sec,
+                    window_start_sec=extract_start_sec,
+                    duration_sec=extract_duration_sec,
                     output_wav_path=output_wav_path,
                 )
 
@@ -575,6 +606,8 @@ class SubprocessAudioExtractor:
                 resolve_url_ms=round(resolve_url_ms, 2),
                 extract_audio_ms=round(extract_audio_ms, 2),
                 stream_url_cached=stream_url_cached,
+                extract_start_sec=extract_start_sec,
+                extract_end_sec=extract_end_sec,
             )
         finally:
             shutil.rmtree(window_dir, ignore_errors=True)

@@ -5,8 +5,20 @@ description = "Local loopback companion service for vod-sub-translator"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi>=0.115.0,<1.0.0",
+    "faster-whisper>=1.1.0,<2.0.0",
     "pydantic>=2.9.0,<3.0.0",
+    "sentencepiece>=0.2.0,<1.0.0",
+    "transformers>=4.46.0,<5.0.0",
     "uvicorn>=0.32.0,<1.0.0",
+]
+
+[project.optional-dependencies]
+hf-translator = [
+    "torch>=2.5.0,<3.0.0",
+]
+cuda = [
+    "nvidia-cublas-cu12>=12.4.0,<13.0.0",
+    "nvidia-cudnn-cu12>=9.1.0,<10.0.0",
 ]
 
 [dependency-groups]

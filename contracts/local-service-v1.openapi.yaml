@@ -74,13 +74,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '422':
-          description: Validation error (non-numeric vod_id, invalid window bounds, or invalid language code)
+          description: Validation error (non-numeric vod_id, invalid window bounds, invalid language code, or unsupported_language_pair when no local OPUS-MT model is configured)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '500':
-          description: Unexpected local service error
+          description: Unexpected local service error (internal_error) or sanitized STT/translation inference failure (pipeline_execution_failed)
           content:
             application/json:
               schema:
@@ -92,7 +92,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '503':
-          description: Required local extractor tools (yt-dlp/ffmpeg) are unavailable (extractor_unavailable)
+          description: Required local extractor tools (extractor_unavailable) or multilingual STT/translation runtime/device (pipeline_unavailable) are unavailable
           content:
             application/json:
               schema:

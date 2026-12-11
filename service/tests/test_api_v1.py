@@ -24,6 +24,16 @@ from vod_sub_service.audio.extractor import (
     VodUnavailableError,
 )
 from vod_sub_service.cache.subtitle_cache import CacheConfig, DiskSubtitleCache
+from vod_sub_service.pipeline.config import PipelineConfig
+from vod_sub_service.pipeline.processor import MultilingualPipelineProcessor
+from vod_sub_service.pipeline.types import (
+    ComputeDevice,
+    PipelineError,
+    PipelineExecutionError,
+    PipelineUnavailableError,
+    TranscribedSegment,
+    UnsupportedLanguagePairError,
+)
 from vod_sub_service.provider import LocalWindowProvider
 
 SAMPLE_CDN_URL = "https://d2e2de1etea730.cloudfront.net/abc123/audio_only/index-dvr.m3u8"
@@ -54,12 +64,72 @@ def _make_client(
     return TestClient(app, base_url=LOOPBACK_BASE_URL, raise_server_exceptions=False)
 
 
-def _make_local_provider(tmp_path: Path, *, available: bool = True) -> LocalWindowProvider:
+class _ApiFakeTranscriber:
+    def __init__(self, *, device: ComputeDevice = "cuda", available: bool = True) -> None:
+        self._device: ComputeDevice = device
+        self._available = available
+
+    @property
+    def device(self) -> ComputeDevice:
+        return self._device
+
+    def is_available(self) -> bool:
+        return self._available
+
+    def transcribe_window(
+        self,
+        audio: object,
+        *,
+        source_lang: str,
+        source_only: bool,
+    ) -> list[TranscribedSegment]:
+        _ = (audio, source_lang, source_only)
+        return [
+            TranscribedSegment(32.0, 35.5, "Welcome to the match", "en", 0.96, 0.04),
+            TranscribedSegment(36.0, 39.0, "Vamos equipo en español", "es", 0.99, 0.03),
+        ]
+
+
+class _ApiFakeTranslator:
+    def __init__(self, *, available: bool = True) -> None:
+        self._available = available
+
+    def supports_pair(self, source_lang: str, target_lang: str) -> bool:
+        return source_lang == target_lang or (source_lang, target_lang) == ("en", "es")
+
+    def is_available(self) -> bool:
+        return self._available
+
+    def translate_batch(
+        self,
+        texts: list[str] | tuple[str, ...],
+        *,
+        source_lang: str,
+        target_lang: str,
+    ) -> list[str]:
+        _ = (source_lang, target_lang)
+        return ["Bienvenidos al partido" for _ in texts]
+
+
+def _make_local_provider(
+    tmp_path: Path,
+    *,
+    available: bool = True,
+    pipeline_available: bool = True,
+    device: ComputeDevice = "cuda",
+) -> LocalWindowProvider:
     def offline_runner(argv: list[str], _timeout: float) -> SubprocessOutcome:
         if argv[0] == "yt-dlp":
             return SubprocessOutcome(returncode=0, stdout=SAMPLE_CDN_URL, stderr="")
-        _write_pcm_wav(Path(argv[-1]), duration_sec=30.0)
+        duration = float(argv[argv.index("-t") + 1])
+        _write_pcm_wav(Path(argv[-1]), duration_sec=duration)
         return SubprocessOutcome(returncode=0, stdout="", stderr="")
+
+    processor = MultilingualPipelineProcessor(
+        config=PipelineConfig(window_overlap_sec=2.0),
+        transcriber=_ApiFakeTranscriber(device=device, available=pipeline_available),
+        translator=_ApiFakeTranslator(available=pipeline_available),
+    )
 
     return LocalWindowProvider(
         extractor=SubprocessAudioExtractor(
@@ -68,6 +138,7 @@ def _make_local_provider(tmp_path: Path, *, available: bool = True) -> LocalWind
             which=(lambda _name: "/usr/bin/tool") if available else (lambda _name: None),
         ),
         cache=DiskSubtitleCache(CacheConfig(cache_dir=tmp_path / "cache")),
+        processor=processor,
     )
 
 
@@ -88,6 +159,9 @@ def test_openapi_contract_declares_v1_endpoints_and_security_headers() -> None:
     window_responses = spec["paths"]["/v1/windows"]["post"]["responses"]
     for expected_status in ("200", "401", "403", "404", "422", "500", "502", "503", "504"):
         assert expected_status in window_responses
+    assert "unsupported_language_pair" in window_responses["422"]["description"]
+    assert "pipeline_execution_failed" in window_responses["500"]["description"]
+    assert "pipeline_unavailable" in window_responses["503"]["description"]
 
     client = _make_client()
     health_res = client.get(
@@ -404,9 +478,10 @@ def test_local_window_provider_endpoint_extracts_caches_and_reports_local_health
     health_body = health.json()
     assert health_body["status"] == "ok"
     assert health_body["mode"] == "local"
+    assert health_body["device"] == "cuda"
     assert health_body["capabilities"] == {
         "windowed_audio": True,
-        "source_lang_filter": False,
+        "source_lang_filter": True,
         "cache": True,
     }
 
@@ -425,7 +500,14 @@ def test_local_window_provider_endpoint_extracts_caches_and_reports_local_health
     )
     assert first.status_code == 200
     assert first.json()["cached"] is False
-    assert "Audio_Only extracted" in first.json()["cues"][0]["text"]
+    assert first.json()["cues"] == [
+        {
+            "start_sec": 32.0,
+            "end_sec": 35.5,
+            "text": "Bienvenidos al partido",
+            "detected_lang": "en",
+        }
+    ]
     assert list((tmp_path / "tmp").iterdir()) == []
 
     second = client.post(
@@ -438,7 +520,7 @@ def test_local_window_provider_endpoint_extracts_caches_and_reports_local_health
     assert second.json()["cues"] == first.json()["cues"]
 
 
-def test_health_reports_degraded_when_extractor_tools_are_unavailable(tmp_path: Path) -> None:
+def test_health_reports_degraded_when_extractor_or_pipeline_is_unavailable(tmp_path: Path) -> None:
     client = _make_client(window_provider=_make_local_provider(tmp_path, available=False))
     health = client.get(
         "/v1/health",
@@ -450,6 +532,63 @@ def test_health_reports_degraded_when_extractor_tools_are_unavailable(tmp_path: 
     assert body["mode"] == "local"
     assert body["capabilities"]["windowed_audio"] is False
     assert body["capabilities"]["cache"] is True
+
+    pipeline_down_client = _make_client(
+        window_provider=_make_local_provider(
+            tmp_path / "p2",
+            available=True,
+            pipeline_available=False,
+            device="cpu",
+        )
+    )
+    degraded_pipeline = pipeline_down_client.get(
+        "/v1/health",
+        headers={"Origin": VALID_EXT_ORIGIN, CLIENT_HEADER_NAME: "extension/0.1.0"},
+    )
+    assert degraded_pipeline.status_code == 200
+    assert degraded_pipeline.json()["status"] == "degraded"
+    assert degraded_pipeline.json()["device"] == "cpu"
+    assert degraded_pipeline.json()["capabilities"]["source_lang_filter"] is True
+
+
+@pytest.mark.parametrize(
+    ("exc", "expected_status", "expected_code"),
+    [
+        (UnsupportedLanguagePairError(), 422, "unsupported_language_pair"),
+        (PipelineUnavailableError(), 503, "pipeline_unavailable"),
+        (PipelineExecutionError(), 500, "pipeline_execution_failed"),
+    ],
+)
+def test_typed_pipeline_errors_map_to_openapi_status_and_preserve_headers(
+    exc: PipelineError,
+    expected_status: int,
+    expected_code: str,
+) -> None:
+    class FailingPipelineProvider:
+        def get_window(self, request: WindowRequest) -> WindowResponse:
+            raise exc
+
+    client = _make_client(window_provider=FailingPipelineProvider())
+    response = client.post(
+        "/v1/windows",
+        headers={"Origin": VALID_EXT_ORIGIN, CLIENT_HEADER_NAME: "extension/0.1.0"},
+        json={
+            "vod_id": "2345678901",
+            "window_start_sec": 0,
+            "window_end_sec": 30,
+            "source_lang": "ja",
+            "target_lang": "es",
+            "source_only": True,
+        },
+    )
+
+    assert response.status_code == expected_status
+    body = response.json()
+    assert body["error"]["code"] == expected_code
+    assert isinstance(body["error"]["message"], str)
+    assert response.headers["access-control-allow-origin"] == VALID_EXT_ORIGIN
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["cache-control"] == "no-store"
 
 
 @pytest.mark.parametrize(

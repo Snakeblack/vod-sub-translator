@@ -20,7 +20,15 @@ from vod_sub_service.audio.extractor import (
     VodNotFoundError,
 )
 from vod_sub_service.cache.subtitle_cache import CacheConfig, DiskSubtitleCache
-from vod_sub_service.provider import LocalWindowProvider
+from vod_sub_service.pipeline.config import PipelineConfig
+from vod_sub_service.pipeline.processor import MultilingualPipelineProcessor
+from vod_sub_service.pipeline.types import (
+    ComputeDevice,
+    PipelineExecutionError,
+    TranscribedSegment,
+    UnsupportedLanguagePairError,
+)
+from vod_sub_service.provider import AudioProbeWindowProcessor, LocalWindowProvider
 
 SAMPLE_CDN_URL = "https://d2e2de1etea730.cloudfront.net/abc123/audio_only/index-dvr.m3u8"
 
@@ -67,6 +75,7 @@ def test_local_window_provider_caches_across_restarts_and_emits_phase_timing_log
             which=lambda _name: "/usr/bin/tool",
         ),
         cache=DiskSubtitleCache(CacheConfig(cache_dir=cache_dir)),
+        processor=AudioProbeWindowProcessor(),
     )
 
     with caplog.at_level(logging.INFO, logger="vod_sub_service.provider"):
@@ -87,6 +96,7 @@ def test_local_window_provider_caches_across_restarts_and_emits_phase_timing_log
             which=lambda _name: "/usr/bin/tool",
         ),
         cache=DiskSubtitleCache(CacheConfig(cache_dir=cache_dir)),
+        processor=AudioProbeWindowProcessor(),
     )
 
     with caplog.at_level(logging.INFO, logger="vod_sub_service.provider"):
@@ -149,6 +159,7 @@ def test_concurrent_requests_for_same_window_coalesce_via_per_key_lock(tmp_path:
             which=lambda _name: "/usr/bin/tool",
         ),
         cache=DiskSubtitleCache(CacheConfig(cache_dir=cache_dir)),
+        processor=AudioProbeWindowProcessor(),
     )
 
     request = _window_request(0.0, 30.0)
@@ -231,6 +242,7 @@ def test_extractor_error_logs_typed_error_without_leaking_cdn_url(
             which=lambda _name: "/usr/bin/tool",
         ),
         cache=DiskSubtitleCache(CacheConfig(cache_dir=tmp_path / "cache")),
+        processor=AudioProbeWindowProcessor(),
     )
 
     with caplog.at_level(logging.INFO, logger="vod_sub_service.provider"):
@@ -251,6 +263,7 @@ def test_health_reflects_local_mode_and_degrades_when_binaries_are_missing(tmp_p
             which=lambda _name: "/usr/bin/tool",
         ),
         cache=DiskSubtitleCache(CacheConfig(cache_dir=tmp_path / "c1")),
+        processor=AudioProbeWindowProcessor(),
     ).get_health()
     assert healthy.status == "ok"
     assert healthy.mode == "local"
@@ -264,8 +277,192 @@ def test_health_reflects_local_mode_and_degrades_when_binaries_are_missing(tmp_p
             which=lambda name: None if name == "ffmpeg" else "/usr/bin/yt-dlp",
         ),
         cache=DiskSubtitleCache(CacheConfig(cache_dir=tmp_path / "c2")),
+        processor=AudioProbeWindowProcessor(),
     ).get_health()
     assert degraded.status == "degraded"
     assert degraded.mode == "local"
     assert degraded.capabilities.windowed_audio is False
     assert degraded.capabilities.cache is True
+
+
+class _StubPipelineTranscriber:
+    def __init__(
+        self,
+        segments: list[TranscribedSegment],
+        *,
+        device: ComputeDevice = "cuda",
+        available: bool = True,
+        fail: bool = False,
+    ) -> None:
+        self._segments = segments
+        self._device: ComputeDevice = device
+        self._available = available
+        self._fail = fail
+
+    @property
+    def device(self) -> ComputeDevice:
+        return self._device
+
+    def is_available(self) -> bool:
+        return self._available
+
+    def transcribe_window(
+        self,
+        audio: ExtractedAudioWindow,
+        *,
+        source_lang: str,
+        source_only: bool,
+    ) -> list[TranscribedSegment]:
+        _ = (source_lang, source_only)
+        assert audio.audio_path.is_file()
+        if self._fail:
+            raise PipelineExecutionError("Multilingual transcription failed")
+        return list(self._segments)
+
+
+class _StubPipelineTranslator:
+    def __init__(self, *, available: bool = True) -> None:
+        self._available = available
+
+    def supports_pair(self, source_lang: str, target_lang: str) -> bool:
+        return source_lang == target_lang or (source_lang, target_lang) == ("en", "es")
+
+    def is_available(self) -> bool:
+        return self._available
+
+    def translate_batch(
+        self,
+        texts: list[str] | tuple[str, ...],
+        *,
+        source_lang: str,
+        target_lang: str,
+    ) -> list[str]:
+        _ = (source_lang, target_lang)
+        return [f"ES: {text}" for text in texts]
+
+
+def test_local_window_provider_with_multilingual_pipeline_extracts_overlap_caches_and_logs(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    cache_dir = tmp_path / "cache"
+    temp_root = tmp_path / "temp"
+    ffmpeg_calls: list[list[str]] = []
+
+    def runner(argv: list[str], _timeout: float) -> SubprocessOutcome:
+        if argv[0] == "yt-dlp":
+            return SubprocessOutcome(returncode=0, stdout=SAMPLE_CDN_URL, stderr="")
+        ffmpeg_calls.append(argv)
+        duration = float(argv[argv.index("-t") + 1])
+        write_pcm_wav(Path(argv[-1]), duration_sec=duration)
+        return SubprocessOutcome(returncode=0, stdout="", stderr="")
+
+    segments = [
+        TranscribedSegment(31.0, 34.0, "Secret transcript line one", "en", 0.96, 0.04),
+        TranscribedSegment(35.0, 38.0, "Comentario del streamer", "es", 0.99, 0.02),
+    ]
+    processor = MultilingualPipelineProcessor(
+        config=PipelineConfig(window_overlap_sec=2.0),
+        transcriber=_StubPipelineTranscriber(segments, device="cuda", available=True),
+        translator=_StubPipelineTranslator(available=True),
+    )
+
+    provider = LocalWindowProvider(
+        extractor=SubprocessAudioExtractor(
+            config=ExtractorConfig(temp_root=temp_root),
+            runner=runner,
+            which=lambda _name: "/usr/bin/tool",
+        ),
+        cache=DiskSubtitleCache(CacheConfig(cache_dir=cache_dir)),
+        processor=processor,
+    )
+
+    health = provider.get_health()
+    assert health.status == "ok"
+    assert health.device == "cuda"
+    assert health.capabilities.source_lang_filter is True
+
+    with caplog.at_level(logging.INFO, logger="vod_sub_service.provider"):
+        res = provider.get_window(_window_request(30.0, 60.0))
+
+    assert res.cached is False
+    assert [(c.start_sec, c.end_sec, c.text, c.detected_lang) for c in res.cues] == [
+        (31.0, 34.0, "ES: Secret transcript line one", "en"),
+    ]
+    # Bounded symmetric overlap (28..62 -> 34s) requested from ffmpeg; temp dir empty afterward.
+    assert ffmpeg_calls[0][ffmpeg_calls[0].index("-ss") + 1] == "28.000"
+    assert ffmpeg_calls[0][ffmpeg_calls[0].index("-t") + 1] == "34.000"
+    assert list(temp_root.iterdir()) == []
+
+    # Cache hit on repeat request with Phase 3 pipeline_id, isolated from Phase 2 probe entries.
+    repeat = provider.get_window(_window_request(30.0, 60.0))
+    assert repeat.cached is True
+    assert repeat.cues == res.cues
+    assert len(ffmpeg_calls) == 1
+
+    miss_log = json.loads(caplog.records[0].message)
+    assert miss_log["device"] == "cuda"
+    for field in (
+        "transcribe_ms",
+        "filter_ms",
+        "translate_ms",
+        "deduplicate_ms",
+        "segments_total",
+        "segments_retained",
+        "segments_filtered",
+        "cues_deduplicated",
+    ):
+        assert field in miss_log
+    assert miss_log["segments_total"] == 2
+    assert miss_log["segments_retained"] == 1
+    assert miss_log["segments_filtered"] == 1
+    assert "Secret transcript line one" not in caplog.records[0].message
+
+
+def test_local_window_provider_fails_fast_on_unsupported_pair_and_cleans_temp_on_pipeline_error(
+    tmp_path: Path,
+) -> None:
+    temp_root = tmp_path / "temp"
+    cache_dir = tmp_path / "cache"
+    subprocess_calls: list[list[str]] = []
+
+    def runner(argv: list[str], _timeout: float) -> SubprocessOutcome:
+        subprocess_calls.append(argv)
+        if argv[0] == "yt-dlp":
+            return SubprocessOutcome(returncode=0, stdout=SAMPLE_CDN_URL, stderr="")
+        write_pcm_wav(Path(argv[-1]), duration_sec=34.0)
+        return SubprocessOutcome(returncode=0, stdout="", stderr="")
+
+    processor = MultilingualPipelineProcessor(
+        config=PipelineConfig(window_overlap_sec=2.0),
+        transcriber=_StubPipelineTranscriber([], device="cpu", fail=True),
+        translator=_StubPipelineTranslator(available=True),
+    )
+    provider = LocalWindowProvider(
+        extractor=SubprocessAudioExtractor(
+            config=ExtractorConfig(temp_root=temp_root),
+            runner=runner,
+            which=lambda _name: "/usr/bin/tool",
+        ),
+        cache=DiskSubtitleCache(CacheConfig(cache_dir=cache_dir)),
+        processor=processor,
+    )
+
+    # Unsupported language pair fails fast BEFORE calling yt-dlp/ffmpeg.
+    unsupported = WindowRequest(
+        vod_id="2345678901",
+        window_start_sec=0.0,
+        window_end_sec=30.0,
+        source_lang="ja",
+        target_lang="es",
+        source_only=True,
+    )
+    with pytest.raises(UnsupportedLanguagePairError):
+        provider.get_window(unsupported)
+    assert subprocess_calls == []
+
+    # Pipeline execution error cleans temp WAV unconditionally and skips cache write.
+    with pytest.raises(PipelineExecutionError):
+        provider.get_window(_window_request(0.0, 30.0))
+    assert list(temp_root.iterdir()) == []
+    assert not cache_dir.exists() or list(cache_dir.iterdir()) == []

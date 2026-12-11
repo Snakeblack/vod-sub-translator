@@ -11,6 +11,7 @@ from vod_sub_service.api.app import create_app
 from vod_sub_service.api.security import SecuritySettings
 from vod_sub_service.audio.extractor import ExtractorConfig
 from vod_sub_service.cache.subtitle_cache import CacheConfig
+from vod_sub_service.pipeline.config import PipelineConfig
 
 
 def configure_logging() -> None:
@@ -28,10 +29,12 @@ def run() -> None:
     settings = SecuritySettings.from_env()
     extractor_config = ExtractorConfig.from_env()
     cache_config = CacheConfig.from_env()
+    pipeline_config = PipelineConfig.from_env()
     app = create_app(
         settings=settings,
         extractor_config=extractor_config,
         cache_config=cache_config,
+        pipeline_config=pipeline_config,
     )
     uvicorn.run(
         app,

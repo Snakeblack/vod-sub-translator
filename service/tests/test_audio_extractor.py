@@ -354,3 +354,46 @@ def test_extractor_config_from_env_parses_and_validates(
     monkeypatch.setenv("VST_YTDLP_TIMEOUT_SEC", "-5")
     with pytest.raises(ValueError, match="VST_YTDLP_TIMEOUT_SEC"):
         ExtractorConfig.from_env()
+
+
+def test_extract_window_applies_bounded_symmetric_overlap_and_clamps_left_bound(
+    tmp_path: Path,
+) -> None:
+    temp_root = tmp_path / "ephemeral"
+    ffmpeg_calls: list[list[str]] = []
+
+    def fake_runner(argv: list[str], _timeout_sec: float) -> SubprocessOutcome:
+        if argv[0] == "yt-dlp":
+            return SubprocessOutcome(returncode=0, stdout=f"{SAMPLE_CDN_URL}\n", stderr="")
+        ffmpeg_calls.append(argv)
+        duration = float(argv[argv.index("-t") + 1])
+        write_pcm_wav(Path(argv[-1]), duration_sec=duration)
+        return SubprocessOutcome(returncode=0, stdout="", stderr="")
+
+    extractor = SubprocessAudioExtractor(
+        config=ExtractorConfig(temp_root=temp_root),
+        runner=fake_runner,
+    )
+
+    with extractor.extract_window("2345678901", 30.0, 60.0, overlap_sec=2.0) as win_mid:
+        assert win_mid.window_start_sec == 30.0
+        assert win_mid.window_end_sec == 60.0
+        assert win_mid.extract_start_sec == 28.0
+        assert win_mid.extract_end_sec == 62.0
+        assert win_mid.audio_duration_sec == 34.0
+
+    with extractor.extract_window("2345678901", 0.0, 30.0, overlap_sec=2.0) as win_start:
+        assert win_start.extract_start_sec == 0.0
+        assert win_start.extract_end_sec == 32.0
+        assert win_start.audio_duration_sec == 32.0
+
+    assert ffmpeg_calls[0][ffmpeg_calls[0].index("-ss") + 1] == "28.000"
+    assert ffmpeg_calls[0][ffmpeg_calls[0].index("-t") + 1] == "34.000"
+    assert ffmpeg_calls[1][ffmpeg_calls[1].index("-ss") + 1] == "0.000"
+    assert ffmpeg_calls[1][ffmpeg_calls[1].index("-t") + 1] == "32.000"
+    assert list(temp_root.iterdir()) == []
+
+    for bad_overlap in (-0.5, 5.5, float("nan")):
+        with pytest.raises(ValueError, match="overlap_sec|finite"):
+            with extractor.extract_window("2345678901", 0.0, 30.0, overlap_sec=bad_overlap):
+                pass
