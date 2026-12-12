@@ -417,3 +417,8 @@ summary:focus-visible {
   font-size: 12px;
   color: var(--text-muted);
 }
+
+/* Author display rules (e.g. .error-panel { display: flex }) must not override [hidden]. */
+[hidden] {
+  display: none !important;
+}

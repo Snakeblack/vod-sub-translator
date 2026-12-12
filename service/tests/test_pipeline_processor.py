@@ -291,3 +291,56 @@ def test_processor_validate_request_fails_fast_for_unsupported_language_pair() -
     with pytest.raises(UnsupportedLanguagePairError):
         processor.validate_request(bad_request)
     assert transcriber.calls == []
+
+
+class FakeTextLanguageDetector:
+    def __init__(self, mapping: dict[str, tuple[str, float]]) -> None:
+        self._mapping = mapping
+        self.candidates: list[frozenset[str]] = []
+
+    def detect(self, text: str, candidates: frozenset[str]) -> tuple[str, float] | None:
+        self.candidates.append(candidates)
+        return self._mapping.get(text)
+
+
+def test_processor_hybrid_text_filter_rescues_event_speech_and_vetoes_streamer(
+    tmp_path: Path,
+) -> None:
+    wav_path = _make_wav(tmp_path / "window.wav")
+    segments = [
+        # Event host over loud music: acoustic ID unsure -> rescued by text.
+        TranscribedSegment(31.0, 34.0, "And the winner is Team Liquid", "es", 0.45, 0.30),
+        # Streamer mislabelled as English acoustically -> vetoed by text.
+        TranscribedSegment(35.0, 38.0, "vale chavales mirad esta jugada", "en", 0.72, 0.05),
+    ]
+    detector = FakeTextLanguageDetector(
+        {
+            "And the winner is Team Liquid": ("en", 0.96),
+            "vale chavales mirad esta jugada": ("es", 0.97),
+        }
+    )
+    processor = MultilingualPipelineProcessor(
+        config=PipelineConfig(window_overlap_sec=2.0),
+        transcriber=FakeTranscriber(segments),
+        translator=FakeTranslator({}),
+        text_language_detector=detector,
+    )
+    request = WindowRequest(
+        vod_id="2345678901",
+        window_start_sec=30.0,
+        window_end_sec=60.0,
+        source_lang="en",
+        target_lang="es",
+        source_only=True,
+    )
+
+    result = processor.process_window_with_metrics(
+        _make_audio(wav_path, window_start_sec=30.0, window_end_sec=60.0),
+        request,
+    )
+
+    assert [(c.text, c.detected_lang) for c in result.cues] == [
+        ("es:And the winner is Team Liquid", "en"),
+    ]
+    assert result.metrics.segments_filtered == 1
+    assert detector.candidates and {"en", "es"} <= detector.candidates[0]

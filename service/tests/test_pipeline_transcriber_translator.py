@@ -126,6 +126,9 @@ def test_faster_whisper_transcriber_runs_multilingual_vad_and_per_segment_lang_d
             assert audio is not None
             detect_lang_calls.append(int(audio.shape[0]))
             if len(detect_lang_calls) == 1:
+                # Single-segment chunk is re-checked too: its own detection wins.
+                return "es", 0.97, [("es", 0.97)]
+            if len(detect_lang_calls) == 2:
                 return "en", 0.94, [("en", 0.94)]
             return "es", 0.96, [("es", 0.96)]
 
@@ -138,7 +141,10 @@ def test_faster_whisper_transcriber_runs_multilingual_vad_and_per_segment_lang_d
         factory_calls.append((model_name, device, compute_type, download_root))
         return FakeWhisperModel()
 
-    def fake_vad(_audio: np.ndarray, _opts: Any, sr: int) -> list[dict[str, int]]:
+    vad_opts_seen: list[Any] = []
+
+    def fake_vad(_audio: np.ndarray, opts: Any, sr: int) -> list[dict[str, int]]:
+        vad_opts_seen.append(opts)
         return [
             {"start": int(1.0 * sr), "end": int(5.0 * sr)},
             {"start": int(6.0 * sr), "end": int(12.0 * sr)},
@@ -181,8 +187,11 @@ def test_faster_whisper_transcriber_runs_multilingual_vad_and_per_segment_lang_d
         assert kwargs["vad_filter"] is False
         assert kwargs["condition_on_previous_text"] is False
 
-    # Multi-segment chunk triggered per-segment detect_language for both segments.
-    assert len(detect_lang_calls) == 2
+    # Every segment (single- and multi-segment chunks) gets its own detect_language.
+    assert len(detect_lang_calls) == 3
+    # Tuned Silero VAD defaults reach the detector.
+    assert vad_opts_seen[0].threshold == pytest.approx(0.35)
+    assert vad_opts_seen[0].max_speech_duration_s == pytest.approx(8.0)
 
     # VOD-absolute timestamps = extract_start_sec (28.0) + chunk_offset + seg_offset.
     observed = [

@@ -20,11 +20,17 @@ DEFAULT_WHISPER_COMPUTE_TYPE = "auto"
 DEFAULT_WHISPER_BEAM_SIZE = 5
 DEFAULT_VAD_FILTER = True
 DEFAULT_VAD_MIN_SILENCE_MS = 400
-DEFAULT_VAD_MAX_SPEECH_SEC = 15.0
+DEFAULT_VAD_MAX_SPEECH_SEC = 8.0
+DEFAULT_VAD_THRESHOLD = 0.35
 DEFAULT_VAD_SPEECH_PAD_MS = 200
 DEFAULT_SEGMENT_LANG_DETECT_MIN_SEC = 0.5
 DEFAULT_MIN_LANG_PROBABILITY = 0.60
-DEFAULT_MAX_NO_SPEECH_PROB = 0.75
+DEFAULT_MAX_NO_SPEECH_PROB = 0.85
+DEFAULT_TEXT_LANG_FILTER = True
+DEFAULT_TEXT_LANG_MIN_CONFIDENCE = 0.80
+DEFAULT_TEXT_LANG_MIN_WORDS = 3
+DEFAULT_TEXT_LANG_VETO_CONFIDENCE = 0.90
+DEFAULT_TEXT_LANG_VETO_MIN_WORDS = 4
 DEFAULT_MIN_SEGMENT_DURATION_SEC = 0.25
 DEFAULT_WINDOW_OVERLAP_SEC = 2.0
 MAX_WINDOW_OVERLAP_SEC = 5.0
@@ -190,9 +196,15 @@ class PipelineConfig:
     vad_min_silence_ms: int = DEFAULT_VAD_MIN_SILENCE_MS
     vad_max_speech_sec: float = DEFAULT_VAD_MAX_SPEECH_SEC
     vad_speech_pad_ms: int = DEFAULT_VAD_SPEECH_PAD_MS
+    vad_threshold: float = DEFAULT_VAD_THRESHOLD
     segment_lang_detect_min_sec: float = DEFAULT_SEGMENT_LANG_DETECT_MIN_SEC
     min_lang_probability: float = DEFAULT_MIN_LANG_PROBABILITY
     max_no_speech_prob: float = DEFAULT_MAX_NO_SPEECH_PROB
+    text_lang_filter: bool = DEFAULT_TEXT_LANG_FILTER
+    text_lang_min_confidence: float = DEFAULT_TEXT_LANG_MIN_CONFIDENCE
+    text_lang_min_words: int = DEFAULT_TEXT_LANG_MIN_WORDS
+    text_lang_veto_confidence: float = DEFAULT_TEXT_LANG_VETO_CONFIDENCE
+    text_lang_veto_min_words: int = DEFAULT_TEXT_LANG_VETO_MIN_WORDS
     min_segment_duration_sec: float = DEFAULT_MIN_SEGMENT_DURATION_SEC
     window_overlap_sec: float = DEFAULT_WINDOW_OVERLAP_SEC
     dedup_time_tolerance_sec: float = DEFAULT_DEDUP_TIME_TOLERANCE_SEC
@@ -223,6 +235,16 @@ class PipelineConfig:
             raise ValueError("vad_max_speech_sec must be between 1.0 and 60.0")
         if self.vad_speech_pad_ms < 0 or self.vad_speech_pad_ms > 1000:
             raise ValueError("vad_speech_pad_ms must be between 0 and 1000")
+        if not math.isfinite(self.vad_threshold) or not (0.05 <= self.vad_threshold <= 0.95):
+            raise ValueError("vad_threshold must be between 0.05 and 0.95")
+        for name in ("text_lang_min_confidence", "text_lang_veto_confidence"):
+            value = getattr(self, name)
+            if not math.isfinite(value) or not (0.0 <= value <= 1.0):
+                raise ValueError(f"{name} must be between 0.0 and 1.0")
+        for name in ("text_lang_min_words", "text_lang_veto_min_words"):
+            value = getattr(self, name)
+            if value < 1 or value > 50:
+                raise ValueError(f"{name} must be between 1 and 50")
         if not math.isfinite(self.segment_lang_detect_min_sec) or not (
             0.1 <= self.segment_lang_detect_min_sec <= 5.0
         ):
@@ -296,6 +318,13 @@ class PipelineConfig:
             "vad_filter": self.vad_filter,
             "vad_min_silence_ms": self.vad_min_silence_ms,
             "vad_max_speech_sec": self.vad_max_speech_sec,
+            "vad_threshold": round(self.vad_threshold, 4),
+            "text_lang_filter": self.text_lang_filter,
+            "text_lang_min_confidence": round(self.text_lang_min_confidence, 4),
+            "text_lang_min_words": self.text_lang_min_words,
+            "text_lang_veto_confidence": round(self.text_lang_veto_confidence, 4),
+            "text_lang_veto_min_words": self.text_lang_veto_min_words,
+            "segment_lang_recheck": "all",
             "min_lang_probability": round(self.min_lang_probability, 4),
             "max_no_speech_prob": round(self.max_no_speech_prob, 4),
             "min_segment_duration_sec": round(self.min_segment_duration_sec, 4),
@@ -372,6 +401,37 @@ class PipelineConfig:
                 DEFAULT_VAD_MAX_SPEECH_SEC,
                 minimum=1.0,
                 maximum=60.0,
+            ),
+            vad_threshold=_parse_float_env(
+                "VST_VAD_THRESHOLD",
+                DEFAULT_VAD_THRESHOLD,
+                minimum=0.05,
+                maximum=0.95,
+            ),
+            text_lang_filter=_parse_bool_env("VST_TEXT_LANG_FILTER", DEFAULT_TEXT_LANG_FILTER),
+            text_lang_min_confidence=_parse_float_env(
+                "VST_TEXT_LANG_MIN_CONF",
+                DEFAULT_TEXT_LANG_MIN_CONFIDENCE,
+                minimum=0.0,
+                maximum=1.0,
+            ),
+            text_lang_min_words=_parse_int_env(
+                "VST_TEXT_LANG_MIN_WORDS",
+                DEFAULT_TEXT_LANG_MIN_WORDS,
+                minimum=1,
+                maximum=50,
+            ),
+            text_lang_veto_confidence=_parse_float_env(
+                "VST_TEXT_LANG_VETO_CONF",
+                DEFAULT_TEXT_LANG_VETO_CONFIDENCE,
+                minimum=0.0,
+                maximum=1.0,
+            ),
+            text_lang_veto_min_words=_parse_int_env(
+                "VST_TEXT_LANG_VETO_MIN_WORDS",
+                DEFAULT_TEXT_LANG_VETO_MIN_WORDS,
+                minimum=1,
+                maximum=50,
             ),
             min_lang_probability=_parse_float_env(
                 "VST_MIN_LANG_PROB",

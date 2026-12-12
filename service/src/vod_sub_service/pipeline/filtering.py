@@ -5,13 +5,15 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from vod_sub_service.api.schemas import LANG_CODE_PATTERN
 from vod_sub_service.pipeline.types import TranscribedSegment
 
 _WHITESPACE_RUN = re.compile(r"\s+")
 UNDETERMINED_LANG = "und"
+
+TextLangDetect = Callable[[str], "tuple[str, float] | None"]
 
 
 def normalize_language_code(raw: str | None) -> str | None:
@@ -48,12 +50,22 @@ def filter_transcribed_segments(
     min_lang_probability: float,
     max_no_speech_prob: float,
     min_segment_duration_sec: float,
+    text_lang_detect: TextLangDetect | None = None,
+    text_min_confidence: float = 0.80,
+    text_min_words: int = 3,
+    text_veto_confidence: float = 0.90,
+    text_veto_min_words: int = 4,
 ) -> tuple[list[TranscribedSegment], int]:
     """Deterministically retain valid speech segments matching language/confidence rules.
 
-    When source_only is True, only segments whose normalized detected language matches
-    source_lang with confidence >= min_lang_probability are kept. Silences, invalid
-    timestamps, punctuation-only hallucinations, and other languages are discarded.
+    When source_only is True, a segment is kept when its acoustic language matches
+    source_lang with confidence >= min_lang_probability. With text_lang_detect, the
+    transcribed text refines that decision: an acoustically rejected segment is rescued
+    when its text is source_lang with confidence >= text_min_confidence and at least
+    text_min_words words, and an acoustically accepted one is vetoed when its text is
+    another language with confidence >= text_veto_confidence and at least
+    text_veto_min_words words. Silences, invalid timestamps and punctuation-only
+    hallucinations are always discarded.
     """
     target_source_lang = normalize_language_code(source_lang)
     if target_source_lang is None:
@@ -87,11 +99,36 @@ def filter_transcribed_segments(
         has_valid_prob = math.isfinite(lang_prob) and 0.0 <= lang_prob <= 1.0
 
         if source_only:
-            if (
-                normalized_lang != target_source_lang
-                or not has_valid_prob
-                or lang_prob < min_lang_probability
+            acoustic_ok = (
+                normalized_lang == target_source_lang
+                and has_valid_prob
+                and lang_prob >= min_lang_probability
+            )
+            word_count = len(clean_text.split())
+            text_guess = None
+            if text_lang_detect is not None and word_count >= min(
+                text_min_words, text_veto_min_words
             ):
+                text_guess = text_lang_detect(clean_text)
+
+            if acoustic_ok:
+                if (
+                    text_guess is not None
+                    and text_guess[0] != target_source_lang
+                    and text_guess[1] >= text_veto_confidence
+                    and word_count >= text_veto_min_words
+                ):
+                    filtered_count += 1
+                    continue
+            elif (
+                text_guess is not None
+                and text_guess[0] == target_source_lang
+                and text_guess[1] >= text_min_confidence
+                and word_count >= text_min_words
+            ):
+                lang_prob = text_guess[1]
+                has_valid_prob = True
+            else:
                 filtered_count += 1
                 continue
             resolved_lang = target_source_lang

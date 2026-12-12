@@ -13,6 +13,11 @@ from vod_sub_service.pipeline.deduplication import (
     deduplicate_cues,
 )
 from vod_sub_service.pipeline.filtering import filter_transcribed_segments, normalize_cue_text
+from vod_sub_service.pipeline.text_language import (
+    LinguaTextLanguageDetector,
+    TextLanguageDetector,
+    candidate_languages,
+)
 from vod_sub_service.pipeline.transcriber import FasterWhisperTranscriber, SpeechTranscriber
 from vod_sub_service.pipeline.translator import OpusMTTranslator, TextTranslator
 from vod_sub_service.pipeline.types import (
@@ -57,6 +62,7 @@ class MultilingualPipelineProcessor:
         *,
         transcriber: SpeechTranscriber | None = None,
         translator: TextTranslator | None = None,
+        text_language_detector: TextLanguageDetector | None = None,
     ) -> None:
         self._config = config or PipelineConfig()
         self._transcriber: SpeechTranscriber = transcriber or FasterWhisperTranscriber(
@@ -64,6 +70,11 @@ class MultilingualPipelineProcessor:
         )
         self._translator: TextTranslator = translator or OpusMTTranslator(
             config=self._config,
+        )
+        self._text_language_detector: TextLanguageDetector | None = (
+            (text_language_detector or LinguaTextLanguageDetector())
+            if self._config.text_lang_filter
+            else None
         )
         self._pipeline_id = self._config.build_pipeline_id()
 
@@ -174,6 +185,17 @@ class MultilingualPipelineProcessor:
             window_start_sec=float(request.window_start_sec),
             window_end_sec=float(request.window_end_sec),
         )
+        text_lang_detect = None
+        if self._text_language_detector is not None and request.source_only:
+            detector = self._text_language_detector
+            candidates = candidate_languages(
+                self._config.translation_models,
+                extra=(request.source_lang, request.target_lang),
+            )
+
+            def text_lang_detect(text: str) -> tuple[str, float] | None:
+                return detector.detect(text, candidates)
+
         filtered_segments, filtered_count = filter_transcribed_segments(
             window_owned_raw,
             source_lang=request.source_lang,
@@ -181,6 +203,11 @@ class MultilingualPipelineProcessor:
             min_lang_probability=self._config.min_lang_probability,
             max_no_speech_prob=self._config.max_no_speech_prob,
             min_segment_duration_sec=self._config.min_segment_duration_sec,
+            text_lang_detect=text_lang_detect,
+            text_min_confidence=self._config.text_lang_min_confidence,
+            text_min_words=self._config.text_lang_min_words,
+            text_veto_confidence=self._config.text_lang_veto_confidence,
+            text_veto_min_words=self._config.text_lang_veto_min_words,
         )
         clamped_segments = assign_and_clamp_segments_to_window(
             filtered_segments,

@@ -351,12 +351,14 @@ class FasterWhisperTranscriber:
                 min_silence_duration_ms=self._config.vad_min_silence_ms,
                 max_speech_duration_s=self._config.vad_max_speech_sec,
                 speech_pad_ms=self._config.vad_speech_pad_ms,
+                threshold=self._config.vad_threshold,
             )
         except ImportError:
             vad_options = {
                 "min_silence_duration_ms": self._config.vad_min_silence_ms,
                 "max_speech_duration_s": self._config.vad_max_speech_sec,
                 "speech_pad_ms": self._config.vad_speech_pad_ms,
+                "threshold": self._config.vad_threshold,
             }
 
         raw_chunks = self._vad_detector(samples, vad_options, sample_rate_hz)
@@ -399,7 +401,7 @@ class FasterWhisperTranscriber:
             chunk_lang = normalize_language_code(getattr(info, "language", None))
             chunk_prob = float(getattr(info, "language_probability", 0.0) or 0.0)
 
-            recheck_per_segment = len(chunk_segments) > 1 and callable(detect_lang_fn)
+            recheck_per_segment = callable(detect_lang_fn)
             for seg in chunk_segments:
                 seg_start = max(0.0, float(getattr(seg, "start", 0.0)))
                 seg_end = max(seg_start, float(getattr(seg, "end", seg_start)))
