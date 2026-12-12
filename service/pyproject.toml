@@ -1,0 +1,66 @@
+[project]
+name = "vod-sub-service"
+version = "0.1.0"
+description = "Local loopback companion service for vod-sub-translator"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.115.0,<1.0.0",
+    "faster-whisper>=1.1.0,<2.0.0",
+    "lingua-language-detector>=2.0.2,<3.0.0",
+    "pydantic>=2.9.0,<3.0.0",
+    "sentencepiece>=0.2.0,<1.0.0",
+    "transformers>=4.46.0,<5.0.0",
+    "uvicorn>=0.32.0,<1.0.0",
+]
+
+[project.optional-dependencies]
+hf-translator = [
+    "torch>=2.5.0,<3.0.0",
+]
+cuda = [
+    "nvidia-cublas-cu12>=12.4.0,<13.0.0",
+    "nvidia-cudnn-cu12>=9.1.0,<10.0.0",
+]
+separation = [
+    "clearvoice>=0.1.2,<0.2.0",
+    "demucs>=4.1.0,<5.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.27.0,<1.0.0",
+    "pytest>=8.3.0,<9.0.0",
+    "pyyaml>=6.0.2,<7.0.0",
+    "ruff>=0.8.0,<1.0.0",
+]
+
+[project.scripts]
+vod-sub-service = "vod_sub_service.main:run"
+
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[tool.uv]
+# The companion service targets Linux only (systemd --user, NVIDIA CUDA).
+environments = ["sys_platform == 'linux'"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/vod_sub_service"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+extend-exclude = ["extension", "node_modules", ".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+"**/tests/**" = ["S101"]

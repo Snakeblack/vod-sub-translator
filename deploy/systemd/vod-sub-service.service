@@ -1,0 +1,24 @@
+[Unit]
+Description=VOD Sub Translator Local Companion Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/vod-sub-service
+Environment=VST_HOST=127.0.0.1
+Environment=VST_PORT=8765
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-%h/.config/vod-sub-translator/service.env
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=vod-sub-service
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=default.target

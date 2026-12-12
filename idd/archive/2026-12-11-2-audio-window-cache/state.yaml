@@ -1,0 +1,521 @@
+{
+  "schema": "idd-state/v1",
+  "change": "2-audio-window-cache",
+  "mode": "idd",
+  "status": "closed",
+  "intent": {
+    "request": "Work roadmap item 2 of docs/roadmap.md: Extracción acotada Audio_Only por ventanas y caché local. Name its change 2-<slug>, so the roadmap counts it done.",
+    "requested_at": "2026-12-11T20:32:04.791Z",
+    "kind": "feature",
+    "summary": "Replace Phase 1 stub window response with bounded Audio_Only yt-dlp/ffmpeg extraction (shell=False), guaranteed ephemeral temp cleanup, persistent disk subtitle cache, and structured phase-timing logs",
+    "acceptance": "POST /v1/windows resolves and extracts only the requested Audio_Only VOD window via yt-dlp and ffmpeg with shell=False, deletes temporary audio files unconditionally on success and failure, serves repeated window requests from persistent disk cache across restarts (cached=true), emits structured JSON logs with per-phase durations, returns typed HTTP errors (403/404/502/503/504) documented in contracts/local-service-v1.openapi.yaml, and passes all project checks (test, lint, typecheck)."
+  },
+  "facts": {
+    "coverage": [
+      {
+        "category": "inputs",
+        "question": "What subprocess timeouts, extracted audio output format, and /v1/health mode and capabilities should apply for Phase 2 Audio_Only window extraction?"
+      },
+      {
+        "category": "uniqueness",
+        "question": "How should cache keys normalize window bounds and isolate Phase 2 probe entries from future Phase 3 STT/translation entries, and should resolved Audio_Only URLs and concurrent identical requests be deduplicated?"
+      },
+      {
+        "category": "persistence",
+        "question": "What on-disk storage format, default directory, TTL, quota/eviction policy, and corrupt/unknown-schema recovery should the subtitle cache use, and where should ephemeral audio temp files live?"
+      },
+      {
+        "category": "copy",
+        "question": "What cue text should the Phase 2 default audio processor return before Phase 3 adds STT/translation, and what language and sanitization rules should govern API error messages and structured phase-timing logs?"
+      },
+      {
+        "category": "url-state",
+        "cite": {
+          "kind": "path",
+          "path": "docs/architecture/technical-baseline.md",
+          "line": 30
+        }
+      },
+      {
+        "category": "accessibility",
+        "cite": {
+          "kind": "path",
+          "path": "docs/roadmap.md",
+          "line": 8
+        }
+      },
+      {
+        "category": "errors",
+        "question": "Which HTTP status codes and error.code values should POST /v1/windows return for VOD not found, private/subscriber-only VOD, extraction/upstream failure, subprocess timeout, and missing yt-dlp/ffmpeg binaries?"
+      }
+    ]
+  },
+  "plan": {
+    "paths": [
+      "contracts/local-service-v1.openapi.yaml",
+      "service/src/vod_sub_service/api/app.py",
+      "service/src/vod_sub_service/audio/__init__.py",
+      "service/src/vod_sub_service/audio/extractor.py",
+      "service/src/vod_sub_service/cache/__init__.py",
+      "service/src/vod_sub_service/cache/subtitle_cache.py",
+      "service/src/vod_sub_service/main.py",
+      "service/src/vod_sub_service/provider.py",
+      "service/tests/test_api_v1.py",
+      "service/tests/test_audio_extractor.py",
+      "service/tests/test_subtitle_cache.py",
+      "service/tests/test_window_provider.py"
+    ],
+    "work_units": 3,
+    "decision": true,
+    "operations": [],
+    "decisions": [
+      "Separate Audio_Only extraction into two shell=False subprocesses (yt-dlp --ignore-config --get-url with 300s per-VOD HTTPS URL cache + ffmpeg -protocol_whitelist https,tls,tcp,crypto -ss/-t to 16kHz mono PCM WAV) inside a per-window 0o700 temp dir always removed in finally.",
+      "Persist subtitle windows as atomic 0o600 versioned JSON files (schema_version=1) keyed by SHA-256 of canonical (v1, pipeline_id, vod_id, source_lang, target_lang, filter_mode, start_ms, end_ms), enforcing 7-day TTL, 100 MiB / 5000-entry LRU eviction, and miss-and-unlink recovery on corruption.",
+      "Introduce an AudioWindowProcessor port with Phase 2 AudioProbeWindowProcessor (pipeline_id=audio-probe-v1) and per-key in-flight locking inside LocalWindowProvider so Phase 3 STT/translation plugs in without cache collisions."
+    ]
+  },
+  "signals": [
+    {
+      "id": "always",
+      "reason": "every change with a resolved intent",
+      "source": "declaration",
+      "recorded_turn": 5
+    },
+    {
+      "id": "multi-unit-or-decision",
+      "reason": "declared 3 work units",
+      "source": "declaration",
+      "recorded_turn": 5
+    },
+    {
+      "id": "public-contract",
+      "reason": "public contract: touches contracts/local-service-v1.openapi.yaml and 1 more (matches contracts/**)",
+      "source": "declaration",
+      "recorded_turn": 5
+    },
+    {
+      "id": "persistent-data",
+      "reason": "persistent data: touches service/src/vod_sub_service/cache/__init__.py and 1 more (matches service/src/vod_sub_service/cache/**)",
+      "source": "declaration",
+      "recorded_turn": 5
+    },
+    {
+      "id": "security-boundary",
+      "reason": "declared a security boundary",
+      "source": "declaration",
+      "recorded_turn": 5
+    },
+    {
+      "id": "adr-or-quality-attribute",
+      "reason": "declared ADR 0002, 0004, 0005 and quality scenario graceful-degradation, windowed-fast-start",
+      "source": "declaration",
+      "recorded_turn": 5
+    }
+  ],
+  "impacts": [
+    {
+      "kind": "adr",
+      "id": "0002",
+      "impact": "conforms",
+      "reason": "Extracts only bounded Audio_Only tracks via yt-dlp format Audio_Only/bestaudio[vcodec=none] and ffmpeg -ss/-t -vn -sn -dn, and serves repeated window keys directly from persistent disk cache without re-running extraction."
+    },
+    {
+      "kind": "adr",
+      "id": "0004",
+      "impact": "conforms",
+      "reason": "Accepts only strictly numeric vod_id to build https://www.twitch.tv/videos/<vod_id> internally, invokes yt-dlp and ffmpeg with shell=False and --ignore-config, enforces HTTPS-only public stream URLs and ffmpeg -protocol_whitelist https,tls,tcp,crypto, and preserves loopback/Origin/header security on all typed /v1 error responses."
+    },
+    {
+      "kind": "adr",
+      "id": "0005",
+      "impact": "conforms",
+      "reason": "Persists regenerable subtitle cache entries solely under the local service cache directory with schema_version=1, TTL, and LRU quota eviction, while unconditionally removing per-window ephemeral audio temp directories in finally on both success and failure."
+    },
+    {
+      "kind": "scenario",
+      "id": "graceful-degradation",
+      "impact": "conforms",
+      "reason": "Maps VOD not found, restricted VOD, extraction failures, missing binaries, and timeouts to typed HTTP 403/404/502/503/504 envelopes without leaking internals, reports degraded health when binaries are missing, degrades gracefully on cache write failure, and cleans all temp audio files on error."
+    },
+    {
+      "kind": "scenario",
+      "id": "windowed-fast-start",
+      "impact": "conforms",
+      "reason": "Caches resolved Audio_Only HLS URLs per vod_id for fast subsequent windows, bounds extraction strictly to the requested window without downloading video, and serves repeat window requests from disk cache across restarts."
+    }
+  ],
+  "attestations": [
+    {
+      "kind": "adr",
+      "id": "0002",
+      "evidence": "Verified by service/tests/test_audio_extractor.py and service/tests/test_window_provider.py: yt-dlp selects Audio_Only/bestaudio[vcodec=none] without video, ffmpeg seeks with -ss/-t -vn -sn -dn -fs, and repeated identical window queries hit disk cache without re-running extraction.",
+      "recorded_at": "2026-12-11T20:39:03.282Z"
+    },
+    {
+      "kind": "adr",
+      "id": "0004",
+      "evidence": "Verified by service/tests/test_api_v1.py and service/tests/test_audio_extractor.py: numeric vod_id enforced at API and extractor, subprocesses run with shell=False and --ignore-config, resolved URLs must be public HTTPS with ffmpeg -protocol_whitelist https,tls,tcp,crypto, and Origin/Host/header checks plus api_version health remain green alongside extension ADR 0004 tests.",
+      "recorded_at": "2026-12-11T20:39:03.427Z"
+    },
+    {
+      "kind": "adr",
+      "id": "0005",
+      "evidence": "Verified by service/tests/test_subtitle_cache.py and service/tests/test_window_provider.py: disk cache returns hits across fresh provider/cache instances simulating restart, and ephemeral temp_root is empty after both successful extraction and forced processor/ffmpeg exceptions.",
+      "recorded_at": "2026-12-11T20:39:03.574Z"
+    },
+    {
+      "kind": "scenario",
+      "id": "windowed-fast-start",
+      "evidence": "Verified by service/tests/test_audio_extractor.py and service/tests/test_window_provider.py: bounded -ss/-t Audio_Only extraction with no video download, 300s per-VOD stream URL reuse across consecutive windows, and persistent disk cache hits on repeated windows.",
+      "recorded_at": "2026-12-11T20:39:03.719Z"
+    },
+    {
+      "kind": "scenario",
+      "id": "graceful-degradation",
+      "evidence": "Verified by service/tests/test_api_v1.py, service/tests/test_audio_extractor.py, and service/tests/test_subtitle_cache.py: typed 403/404/502/503/504 envelopes without leaked internals, degraded /v1/health when binaries are missing, graceful cache write degradation, and empty temp dir after timeouts and failures.",
+      "recorded_at": "2026-12-11T20:39:03.856Z"
+    }
+  ],
+  "obligations": [
+    {
+      "id": "checks-pass",
+      "signal": "always",
+      "status": "satisfied",
+      "evidence": [
+        "ev-2"
+      ]
+    },
+    {
+      "id": "living-doc",
+      "signal": "multi-unit-or-decision",
+      "status": "satisfied",
+      "evidence": [
+        "ev-6"
+      ]
+    },
+    {
+      "id": "contract-spec-and-test",
+      "signal": "public-contract",
+      "status": "satisfied",
+      "evidence": [
+        "ev-3"
+      ]
+    },
+    {
+      "id": "migration-compat-and-test",
+      "signal": "persistent-data",
+      "status": "satisfied",
+      "evidence": [
+        "ev-1"
+      ]
+    },
+    {
+      "id": "trust-review",
+      "signal": "security-boundary",
+      "status": "satisfied",
+      "evidence": [
+        "ev-5"
+      ]
+    },
+    {
+      "id": "adr-impact-declaration",
+      "signal": "adr-or-quality-attribute",
+      "status": "satisfied",
+      "evidence": [
+        "ev-4"
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "id": "open-facts",
+      "status": "resolved",
+      "opened_turn": 5,
+      "recommendations": [
+        {
+          "question": "What subprocess timeouts, extracted audio output format, and /v1/health mode and capabilities should apply for Phase 2 Audio_Only window extraction?",
+          "answer": "Use default timeouts of 15s for yt-dlp stream resolution (VST_YTDLP_TIMEOUT_SEC) and 45s for ffmpeg bounded extraction (VST_FFMPEG_TIMEOUT_SEC); extract Audio_Only (format selector Audio_Only/bestaudio[vcodec=none]) to 16kHz mono 16-bit PCM WAV (pcm_s16le) with -vn -sn -dn and -protocol_whitelist https,tls,tcp,crypto; report GET /v1/health as mode='local', status='ok' (or 'degraded' if yt-dlp/ffmpeg binaries are missing), capabilities={windowed_audio: binaries_available, source_lang_filter: false, cache: true}."
+        },
+        {
+          "question": "How should cache keys normalize window bounds and isolate Phase 2 probe entries from future Phase 3 STT/translation entries, and should resolved Audio_Only URLs and concurrent identical requests be deduplicated?",
+          "answer": "Normalize window bounds to integer milliseconds (start_ms, end_ms) and key cache entries by SHA-256 of canonical (v1, pipeline_id, vod_id, source_lang, target_lang, filter_mode, start_ms, end_ms) with pipeline_id='audio-probe-v1' for Phase 2 so Phase 3 STT/translation entries never collide with Phase 2 probe entries; cache resolved HTTPS Audio_Only stream URLs in memory per vod_id for 300s (VST_STREAM_URL_TTL_SEC, bounded to 64 VODs, with one transparent refresh if ffmpeg fails on a cached URL); serialize concurrent in-flight requests for the same cache key via a per-key lock so duplicate requests reuse the populated cache entry."
+        },
+        {
+          "question": "What on-disk storage format, default directory, TTL, quota/eviction policy, and corrupt/unknown-schema recovery should the subtitle cache use, and where should ephemeral audio temp files live?",
+          "answer": "Persist one versioned JSON file per window (schema_version=1, atomic temp file + os.replace, 0o700 dir / 0o600 files) under $XDG_CACHE_HOME/vod-sub-translator/windows (fallback ~/.cache/vod-sub-translator/windows, overridable via VST_CACHE_DIR); enforce 7-day TTL (VST_CACHE_TTL_SEC=604800), 100 MiB size quota (VST_CACHE_MAX_BYTES), and 5000 max entries (VST_CACHE_MAX_ENTRIES) with LRU mtime eviction; treat corrupt JSON, invalid cues, or unknown schema_version as a cache miss, log a warning, unlink the corrupt file, and degrade gracefully if disk writes fail; create ephemeral per-window audio temp dirs (prefix vst-audio-, 0o700) under VST_TEMP_DIR (or system temp) and unconditionally delete them in finally on success and failure."
+        },
+        {
+          "question": "What cue text should the Phase 2 default audio processor return before Phase 3 adds STT/translation, and what language and sanitization rules should govern API error messages and structured phase-timing logs?",
+          "answer": "Return a single aligned diagnostic cue from the Phase 2 AudioProbeWindowProcessor summarizing the extracted audio window (e.g. '[Audio_Only extracted: <dur>s, 16kHz mono] VOD <vod_id> (<start>s-<end>s)') until Phase 3 plugs in real STT/translation behind the AudioWindowProcessor port; keep all HTTP ErrorResponse messages in concise English without leaking raw stderr, filesystem paths, or signed CDN URLs; emit single-line JSON structured logs on stdout with per-phase timings (cache_lookup_ms, resolve_url_ms, extract_audio_ms, process_audio_ms, cache_write_ms, total_ms), vod_id, window bounds, cache_hit, and sanitized error_code."
+        },
+        {
+          "question": "Which HTTP status codes and error.code values should POST /v1/windows return for VOD not found, private/subscriber-only VOD, extraction/upstream failure, subprocess timeout, and missing yt-dlp/ffmpeg binaries?",
+          "answer": "Map extractor failures on POST /v1/windows to typed ErrorResponse envelopes documented in contracts/local-service-v1.openapi.yaml: 404 vod_not_found (deleted or missing VOD), 403 vod_unavailable (private, subscriber-only, or restricted VOD), 502 audio_extraction_failed (no Audio_Only stream, invalid/non-HTTPS stream URL, or yt-dlp/ffmpeg extraction error), 503 extractor_unavailable (missing yt-dlp or ffmpeg binary), and 504 audio_extraction_timeout (subprocess timeout), preserving strict security/CORS headers and guaranteed temp cleanup on every error path."
+        }
+      ],
+      "answer": "What subprocess timeouts, extracted audio output format, and /v1/health mode and capabilities should apply for Phase 2 Audio_Only window extraction? → Use default timeouts of 15s for yt-dlp stream resolution (VST_YTDLP_TIMEOUT_SEC) and 45s for ffmpeg bounded extraction (VST_FFMPEG_TIMEOUT_SEC); extract Audio_Only (format selector Audio_Only/bestaudio[vcodec=none]) to 16kHz mono 16-bit PCM WAV (pcm_s16le) with -vn -sn -dn and -protocol_whitelist https,tls,tcp,crypto; report GET /v1/health as mode='local', status='ok' (or 'degraded' if yt-dlp/ffmpeg binaries are missing), capabilities={windowed_audio: binaries_available, source_lang_filter: false, cache: true}.\nHow should cache keys normalize window bounds and isolate Phase 2 probe entries from future Phase 3 STT/translation entries, and should resolved Audio_Only URLs and concurrent identical requests be deduplicated? → Normalize window bounds to integer milliseconds (start_ms, end_ms) and key cache entries by SHA-256 of canonical (v1, pipeline_id, vod_id, source_lang, target_lang, filter_mode, start_ms, end_ms) with pipeline_id='audio-probe-v1' for Phase 2 so Phase 3 STT/translation entries never collide with Phase 2 probe entries; cache resolved HTTPS Audio_Only stream URLs in memory per vod_id for 300s (VST_STREAM_URL_TTL_SEC, bounded to 64 VODs, with one transparent refresh if ffmpeg fails on a cached URL); serialize concurrent in-flight requests for the same cache key via a per-key lock so duplicate requests reuse the populated cache entry.\nWhat on-disk storage format, default directory, TTL, quota/eviction policy, and corrupt/unknown-schema recovery should the subtitle cache use, and where should ephemeral audio temp files live? → Persist one versioned JSON file per window (schema_version=1, atomic temp file + os.replace, 0o700 dir / 0o600 files) under $XDG_CACHE_HOME/vod-sub-translator/windows (fallback ~/.cache/vod-sub-translator/windows, overridable via VST_CACHE_DIR); enforce 7-day TTL (VST_CACHE_TTL_SEC=604800), 100 MiB size quota (VST_CACHE_MAX_BYTES), and 5000 max entries (VST_CACHE_MAX_ENTRIES) with LRU mtime eviction; treat corrupt JSON, invalid cues, or unknown schema_version as a cache miss, log a warning, unlink the corrupt file, and degrade gracefully if disk writes fail; create ephemeral per-window audio temp dirs (prefix vst-audio-, 0o700) under VST_TEMP_DIR (or system temp) and unconditionally delete them in finally on success and failure.\nWhat cue text should the Phase 2 default audio processor return before Phase 3 adds STT/translation, and what language and sanitization rules should govern API error messages and structured phase-timing logs? → Return a single aligned diagnostic cue from the Phase 2 AudioProbeWindowProcessor summarizing the extracted audio window (e.g. '[Audio_Only extracted: <dur>s, 16kHz mono] VOD <vod_id> (<start>s-<end>s)') until Phase 3 plugs in real STT/translation behind the AudioWindowProcessor port; keep all HTTP ErrorResponse messages in concise English without leaking raw stderr, filesystem paths, or signed CDN URLs; emit single-line JSON structured logs on stdout with per-phase timings (cache_lookup_ms, resolve_url_ms, extract_audio_ms, process_audio_ms, cache_write_ms, total_ms), vod_id, window bounds, cache_hit, and sanitized error_code.\nWhich HTTP status codes and error.code values should POST /v1/windows return for VOD not found, private/subscriber-only VOD, extraction/upstream failure, subprocess timeout, and missing yt-dlp/ffmpeg binaries? → Map extractor failures on POST /v1/windows to typed ErrorResponse envelopes documented in contracts/local-service-v1.openapi.yaml: 404 vod_not_found (deleted or missing VOD), 403 vod_unavailable (private, subscriber-only, or restricted VOD), 502 audio_extraction_failed (no Audio_Only stream, invalid/non-HTTPS stream URL, or yt-dlp/ffmpeg extraction error), 503 extractor_unavailable (missing yt-dlp or ffmpeg binary), and 504 audio_extraction_timeout (subprocess timeout), preserving strict security/CORS headers and guaranteed temp cleanup on every error path.",
+      "source": "delegated",
+      "run": "auto-20261211-202809",
+      "resolved_at": "2026-12-11T20:32:49.872Z",
+      "resolved_turn": 6
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev-1",
+      "kind": "migration-test",
+      "obligation": "migration-compat-and-test",
+      "recorded_at": "2026-12-11T20:38:41.058Z",
+      "detail": {
+        "run": "run-1",
+        "tree": "sha256:aa8befd116f3c531dbfa82acc61d1f0d5a25573a51b50ea2e2735cd810a5c1c8",
+        "plan": "Subtitle cache is regenerable local disk data (ADR 0005). Entries are versioned with schema_version=1 and isolated by pipeline_id (audio-probe-v1 for Phase 2) via SHA-256 canonical keys. Unknown schema versions, malformed JSON, key mismatches, invalid cues, or symlinks are treated as safe cache misses, unlinked automatically, and regenerated on demand; rollback requires no schema migration because cache entries can be discarded or regenerated cleanly."
+      }
+    },
+    {
+      "id": "ev-2",
+      "kind": "check-run",
+      "obligation": "checks-pass",
+      "recorded_at": "2026-12-11T20:38:53.773Z",
+      "detail": {
+        "tree": "sha256:b8321e7d32714c5aedb1671ea03a37aa73330de81ec766e6dd0315ff9cda1cfe",
+        "runs": [
+          "run-2",
+          "run-3",
+          "run-4"
+        ]
+      }
+    },
+    {
+      "id": "ev-3",
+      "kind": "contract-spec-and-test",
+      "obligation": "contract-spec-and-test",
+      "recorded_at": "2026-12-11T20:38:53.773Z",
+      "detail": {
+        "tree": "sha256:b8321e7d32714c5aedb1671ea03a37aa73330de81ec766e6dd0315ff9cda1cfe",
+        "check": "ev-2",
+        "documents": [
+          "contracts/local-service-v1.openapi.yaml"
+        ],
+        "tests": [
+          "service/tests/test_api_v1.py",
+          "service/tests/test_audio_extractor.py",
+          "service/tests/test_subtitle_cache.py",
+          "service/tests/test_window_provider.py"
+        ]
+      }
+    },
+    {
+      "id": "ev-4",
+      "kind": "adr-impact-declaration",
+      "obligation": "adr-impact-declaration",
+      "recorded_at": "2026-12-11T20:38:53.773Z",
+      "detail": {
+        "refs": [
+          "adr:0002 conforms",
+          "adr:0004 conforms",
+          "adr:0005 conforms",
+          "scenario:graceful-degradation conforms",
+          "scenario:windowed-fast-start conforms"
+        ],
+        "records": []
+      }
+    },
+    {
+      "id": "ev-5",
+      "kind": "frozen-review",
+      "obligation": "trust-review",
+      "recorded_at": "2026-12-11T20:41:43.795Z",
+      "detail": {
+        "lineage_id": "sha256:25de5f3bcb117fea4fe96dc087022ee527d07265822fd814ebfb84f9ced24890",
+        "candidate_id": "sha256:9aaec5698ea83f2ae2885d8ea245eb7097c36345abd10d273eda280b03e6b8dd",
+        "candidate_tree": "f0843bfffbff3912b9b292da92f408abbd3a37c3",
+        "findings_digest": "sha256:4d59fd4aa8eefff6dbf7cd085cc100ee928217573658f8bbc301aa4a3f1adc0f",
+        "attestation": "relayed"
+      }
+    },
+    {
+      "id": "ev-6",
+      "kind": "living-doc-current",
+      "obligation": "living-doc",
+      "recorded_at": "2026-12-11T20:41:50.690Z"
+    }
+  ],
+  "base": "7e31aabfd1af38156736e44057d38805f8190712",
+  "runs": [
+    {
+      "id": "run-1",
+      "purpose": "migration-test",
+      "command": "uv run --project service pytest service/tests/test_subtitle_cache.py",
+      "exit_code": 0,
+      "output_sha256": "sha256:854be6b5f038a885da628bd4b089fcd4e10a1c1288488c7b13fd5363f0ce3251",
+      "tree": "sha256:aa8befd116f3c531dbfa82acc61d1f0d5a25573a51b50ea2e2735cd810a5c1c8",
+      "recorded_at": "2026-12-11T20:38:41.058Z"
+    },
+    {
+      "id": "run-2",
+      "purpose": "checks",
+      "name": "test",
+      "command": "pnpm --dir extension test && uv run --project service pytest",
+      "exit_code": 0,
+      "output_sha256": "sha256:0b4d7546bf5297f03758c461dd2b2976299e58e3733005a7b7ec21614730f267",
+      "tree": "sha256:b8321e7d32714c5aedb1671ea03a37aa73330de81ec766e6dd0315ff9cda1cfe",
+      "recorded_at": "2026-12-11T20:38:53.773Z"
+    },
+    {
+      "id": "run-3",
+      "purpose": "checks",
+      "name": "lint",
+      "command": "pnpm --dir extension lint && uv run --project service ruff check .",
+      "exit_code": 0,
+      "output_sha256": "sha256:7fbbec9850287cb67c52e9504ba31c022e3b12ae010ed76d4c838bfba797555e",
+      "tree": "sha256:b8321e7d32714c5aedb1671ea03a37aa73330de81ec766e6dd0315ff9cda1cfe",
+      "recorded_at": "2026-12-11T20:38:53.773Z"
+    },
+    {
+      "id": "run-4",
+      "purpose": "checks",
+      "name": "typecheck",
+      "command": "pnpm --dir extension typecheck",
+      "exit_code": 0,
+      "output_sha256": "sha256:8366207267355d3e3d5bf3bf6e8c94c5f93f6078c34f08973fa2b38cdda6cc92",
+      "tree": "sha256:b8321e7d32714c5aedb1671ea03a37aa73330de81ec766e6dd0315ff9cda1cfe",
+      "recorded_at": "2026-12-11T20:38:53.773Z"
+    }
+  ],
+  "reviews": [
+    {
+      "schema_version": 2,
+      "lineage_id": "sha256:25de5f3bcb117fea4fe96dc087022ee527d07265822fd814ebfb84f9ced24890",
+      "generation": 1,
+      "predecessor_lineage_id": null,
+      "migration": null,
+      "recovery": null,
+      "revision": 3,
+      "status": "approved",
+      "genesis": {
+        "candidate": {
+          "projection": "idd-tree-diff/v1",
+          "base_tree": "38d890be1314ce2e5af8768a7c41017a5ff1aead",
+          "candidate_tree": "f0843bfffbff3912b9b292da92f408abbd3a37c3",
+          "paths": [
+            "contracts/local-service-v1.openapi.yaml",
+            "service/src/vod_sub_service/api/app.py",
+            "service/src/vod_sub_service/audio/__init__.py",
+            "service/src/vod_sub_service/audio/extractor.py",
+            "service/src/vod_sub_service/cache/__init__.py",
+            "service/src/vod_sub_service/cache/subtitle_cache.py",
+            "service/src/vod_sub_service/main.py",
+            "service/src/vod_sub_service/provider.py",
+            "service/tests/test_api_v1.py",
+            "service/tests/test_audio_extractor.py",
+            "service/tests/test_subtitle_cache.py",
+            "service/tests/test_window_provider.py"
+          ],
+          "diff_hash": "sha256:1fff66bd22fb579746e376ac69229920776154f32dc7ed40067d896163d92698",
+          "paths_digest": "sha256:23533706d23036630891f856d8a50978bdf24b96c87b550f460f7cb4e59fcce2",
+          "authored_lines": 2543,
+          "original_changed_lines": 2556
+        },
+        "candidate_id": "sha256:9aaec5698ea83f2ae2885d8ea245eb7097c36345abd10d273eda280b03e6b8dd",
+        "paths": [
+          "contracts/local-service-v1.openapi.yaml",
+          "service/src/vod_sub_service/api/app.py",
+          "service/src/vod_sub_service/audio/__init__.py",
+          "service/src/vod_sub_service/audio/extractor.py",
+          "service/src/vod_sub_service/cache/__init__.py",
+          "service/src/vod_sub_service/cache/subtitle_cache.py",
+          "service/src/vod_sub_service/main.py",
+          "service/src/vod_sub_service/provider.py",
+          "service/tests/test_api_v1.py",
+          "service/tests/test_audio_extractor.py",
+          "service/tests/test_subtitle_cache.py",
+          "service/tests/test_window_provider.py"
+        ],
+        "classification": "high-risk",
+        "selected_domains": [
+          "trust"
+        ],
+        "evidence_fingerprint": "f0843bfffbff3912b9b292da92f408abbd3a37c3",
+        "original_changed_lines": 2556,
+        "authored_lines": 2543
+      },
+      "current_candidate_id": "sha256:9aaec5698ea83f2ae2885d8ea245eb7097c36345abd10d273eda280b03e6b8dd",
+      "current_candidate": {
+        "projection": "idd-tree-diff/v1",
+        "base_tree": "38d890be1314ce2e5af8768a7c41017a5ff1aead",
+        "candidate_tree": "f0843bfffbff3912b9b292da92f408abbd3a37c3",
+        "paths": [
+          "contracts/local-service-v1.openapi.yaml",
+          "service/src/vod_sub_service/api/app.py",
+          "service/src/vod_sub_service/audio/__init__.py",
+          "service/src/vod_sub_service/audio/extractor.py",
+          "service/src/vod_sub_service/cache/__init__.py",
+          "service/src/vod_sub_service/cache/subtitle_cache.py",
+          "service/src/vod_sub_service/main.py",
+          "service/src/vod_sub_service/provider.py",
+          "service/tests/test_api_v1.py",
+          "service/tests/test_audio_extractor.py",
+          "service/tests/test_subtitle_cache.py",
+          "service/tests/test_window_provider.py"
+        ],
+        "diff_hash": "sha256:1fff66bd22fb579746e376ac69229920776154f32dc7ed40067d896163d92698",
+        "paths_digest": "sha256:23533706d23036630891f856d8a50978bdf24b96c87b550f460f7cb4e59fcce2",
+        "authored_lines": 2543,
+        "original_changed_lines": 2556
+      },
+      "lenses": {
+        "trust": {
+          "selected": true,
+          "status": "completed",
+          "request_id": "2-audio-window-cache:lens-start:1:0",
+          "result_digest": "sha256:0fa38eeaca8882e0d194fd5ba5d8378917d98e795204f8f7a9dfdb78f111f3cc",
+          "result": {
+            "findings": []
+          },
+          "operation": null,
+          "result_request_id": "2-audio-window-cache:lens-result:1:1"
+        },
+        "runtime": {
+          "selected": false,
+          "status": "skipped",
+          "request_id": null,
+          "result_digest": null,
+          "result": null,
+          "operation": null
+        },
+        "evolution": {
+          "selected": false,
+          "status": "skipped",
+          "request_id": null,
+          "result_digest": null,
+          "result": null,
+          "operation": null
+        },
+        "efficiency": {
+          "selected": false,
+          "status": "skipped",
+          "request_id": null,
+          "result_digest": null,
+          "result": null,
+          "operation": null
+        }
+      },
+      "findings": [],
+      "findings_digest": "sha256:4d59fd4aa8eefff6dbf7cd085cc100ee928217573658f8bbc301aa4a3f1adc0f",
+      "correction_budget": {
+        "limit_lines": 200,
+        "used_lines": 0,
+        "failed_attempts": 0,
+        "max_failed_attempts": 3
+      },
+      "correction_history": [],
+      "validation_history": [],
+      "follow_ups": [],
+      "pending_operation": null,
+      "pending_correction": null,
+      "terminal_reason": "no-unresolved-blocking-findings"
+    }
+  ],
+  "closed_at": "2026-12-11T20:41:50.690Z"
+}

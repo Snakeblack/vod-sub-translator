@@ -1,0 +1,856 @@
+{
+  "schema": "idd-state/v1",
+  "change": "1-walking-skeleton",
+  "mode": "idd",
+  "status": "closed",
+  "intent": {
+    "request": "Construir la Fase 1 (Walking skeleton) en IDD interactivo para dejar checks en verde, y luego lanzar ospec auto para Fases 2–4",
+    "requested_at": "2026-12-11T20:05:52.364Z",
+    "kind": "feature",
+    "summary": "Create Phase 1 walking skeleton: MV3 extension scaffold, local /v1 HTTP service scaffold, OpenAPI contract, SubtitleProvider port, status popup, and synced Twitch overlay",
+    "acceptance": "GET /v1/health and POST /v1/windows pass contract and security tests (Origin, custom header/optional token, numeric vod_id); MV3 extension builds cleanly with SubtitleProvider port, status popup, and synced Twitch overlay verified with a fake provider; all declared checks (test, lint, typecheck) pass."
+  },
+  "facts": {
+    "coverage": [
+      {
+        "category": "inputs",
+        "question": "What default loopback port (e.g. 127.0.0.1:8765), aligned window duration in seconds (30s or 60s), and default language pair (en -> es, source_only: true) should the walking skeleton use?"
+      },
+      {
+        "category": "uniqueness",
+        "cite": {
+          "kind": "path",
+          "path": "docs/product/glossary.md",
+          "line": 7
+        }
+      },
+      {
+        "category": "persistence",
+        "question": "When stored preferences in chrome.storage.local are missing or corrupted, should we silently fall back to defaults or also display a non-blocking notice in the popup?"
+      },
+      {
+        "category": "copy",
+        "question": "With delivery.language set to en, should visible UI copy in the extension popup and status labels be in English (en) or Spanish (es)?"
+      },
+      {
+        "category": "url-state",
+        "cite": {
+          "kind": "path",
+          "path": "docs/product/functional-scope.md",
+          "line": 15
+        }
+      },
+      {
+        "category": "accessibility",
+        "question": "Should the Twitch subtitle overlay use aria-live=polite, high-contrast semi-opaque styling with pointer-events: none (never blocking player controls), and keyboard-accessible labeled controls in the popup?"
+      },
+      {
+        "category": "errors",
+        "question": "For /v1 HTTP errors (403 invalid Origin, 401 missing/invalid header or token, 422 invalid vod_id or window bounds using { error: { code, message } }) and service offline, should the video overlay stay empty and surface diagnostics only in the popup?"
+      }
+    ]
+  },
+  "plan": {
+    "paths": [
+      ".gitignore",
+      "contracts/local-service-v1.openapi.yaml",
+      "extension/eslint.config.js",
+      "extension/package.json",
+      "extension/pnpm-lock.yaml",
+      "extension/pnpm-workspace.yaml",
+      "extension/public/manifest.json",
+      "extension/src/background/index.ts",
+      "extension/src/background/local-provider.ts",
+      "extension/src/content/index.ts",
+      "extension/src/content/overlay.ts",
+      "extension/src/core/preferences.ts",
+      "extension/src/core/provider.ts",
+      "extension/src/core/twitch.ts",
+      "extension/src/core/types.ts",
+      "extension/src/core/windowing.ts",
+      "extension/src/popup/index.html",
+      "extension/src/popup/index.ts",
+      "extension/src/popup/styles.css",
+      "extension/tests/core.test.ts",
+      "extension/tests/local-provider.test.ts",
+      "extension/tests/overlay.test.ts",
+      "extension/tsconfig.json",
+      "extension/vite.config.ts",
+      "service/pyproject.toml",
+      "service/src/vod_sub_service/__init__.py",
+      "service/src/vod_sub_service/api/__init__.py",
+      "service/src/vod_sub_service/api/app.py",
+      "service/src/vod_sub_service/api/schemas.py",
+      "service/src/vod_sub_service/api/security.py",
+      "service/src/vod_sub_service/main.py",
+      "service/tests/test_api_v1.py",
+      "service/uv.lock"
+    ],
+    "work_units": 3,
+    "decision": true,
+    "operations": [],
+    "decisions": [
+      "Validate Host header strictly against 127.0.0.1[:port] alongside Origin, X-VST-Client, and optional X-VST-Token to prevent DNS rebinding on loopback.",
+      "Restrict GET_PREFERENCES, SAVE_PREFERENCES, and GET_DIAGNOSTICS to extension pages (sender.tab absent) so Twitch tab content scripts receive only PublicPlaybackPreferences without authToken or serviceUrl.",
+      "Build MV3 extension with dual-mode Vite config: ESM output for background service worker and popup, self-contained IIFE for content.js without external bundler plugins.",
+      "Version chrome.storage.local preferences with schemaVersion: 1; reset corrupted or unknown schema payloads to defaults and surface a non-blocking notice in the popup."
+    ]
+  },
+  "signals": [
+    {
+      "id": "always",
+      "reason": "every change with a resolved intent",
+      "source": "declaration",
+      "recorded_turn": 0
+    },
+    {
+      "id": "multi-unit-or-decision",
+      "reason": "declared 3 work units",
+      "source": "declaration",
+      "recorded_turn": 0
+    },
+    {
+      "id": "public-contract",
+      "reason": "public contract: touches contracts/local-service-v1.openapi.yaml and 5 more (matches contracts/**)",
+      "source": "declaration",
+      "recorded_turn": 0
+    },
+    {
+      "id": "persistent-data",
+      "reason": "persistent data: touches extension/src/core/preferences.ts (matches extension/src/core/preferences.ts)",
+      "source": "declaration",
+      "recorded_turn": 0
+    },
+    {
+      "id": "security-boundary",
+      "reason": "declared a security boundary",
+      "source": "declaration",
+      "recorded_turn": 0
+    },
+    {
+      "id": "adr-or-quality-attribute",
+      "reason": "declared ADR 0001, 0002, 0004, 0005 and quality scenario graceful-degradation, language-filter-sync, provider-swappability",
+      "source": "declaration",
+      "recorded_turn": 0
+    }
+  ],
+  "impacts": [
+    {
+      "kind": "adr",
+      "id": "0001",
+      "impact": "conforms",
+      "reason": "Extension defines SubtitleProvider port in extension/src/core/provider.ts; OverlaySession and windowing depend solely on SubtitleProvider without HTTP or Chrome transport coupling."
+    },
+    {
+      "kind": "adr",
+      "id": "0002",
+      "impact": "conforms",
+      "reason": "Window planner aligns playback to 30s windows with look-ahead helpers and POST /v1/windows enforces bounded <=120s windows in the walking skeleton (Audio_Only extraction and disk cache follow in Phase 2)."
+    },
+    {
+      "kind": "adr",
+      "id": "0004",
+      "impact": "conforms",
+      "reason": "Service enforces 127.0.0.1 bind and Host header, strict chrome-extension Origin validation, X-VST-Client and optional X-VST-Token, numeric-only vod_id, /v1/health api_version, and loopback HTTP calls exclusively from extension background worker."
+    },
+    {
+      "kind": "adr",
+      "id": "0005",
+      "impact": "conforms",
+      "reason": "Extension exclusively owns schema-versioned user preferences in chrome.storage.local; local service never writes user preferences and keeps no audio artifacts on disk in Phase 1 (disk cache and ephemeral audio cleanup follow in Phase 2)."
+    },
+    {
+      "kind": "scenario",
+      "id": "graceful-degradation",
+      "impact": "conforms",
+      "reason": "Provider network errors, timeouts, and 5xx responses leave Twitch overlay empty without interrupting playback and surface diagnostics only in the popup."
+    },
+    {
+      "kind": "scenario",
+      "id": "language-filter-sync",
+      "impact": "conforms",
+      "reason": "OverlaySession synchronizes cues to video.currentTime across seeks and fullscreen transitions and propagates source_lang, target_lang, and source_only in /v1/windows (GPU multilingual filtering follows in Phase 3)."
+    },
+    {
+      "kind": "scenario",
+      "id": "provider-swappability",
+      "impact": "conforms",
+      "reason": "OverlaySession and windowing depend strictly on SubtitleProvider and pass contract tests against an in-memory FakeSubtitleProvider without touching LocalServiceProvider."
+    }
+  ],
+  "attestations": [
+    {
+      "kind": "adr",
+      "id": "0001",
+      "evidence": "Verified by extension/tests/overlay.test.ts (OverlaySession tested with in-memory FakeSubtitleProvider) and extension/tests/local-provider.test.ts boundary check confirming zero fetch/127.0.0.1 references in extension/src/content/.",
+      "recorded_at": "2026-12-11T20:16:41.519Z"
+    },
+    {
+      "kind": "adr",
+      "id": "0002",
+      "evidence": "Phase 1 scope verified: extension/tests/core.test.ts checks 30s window alignment and look-ahead calculation; extension/tests/overlay.test.ts checks seek fetches new window and reuses cached window; service/tests/test_api_v1.py enforces <=120s bounded windows. Real Audio_Only extraction and disk cache verification deferred to Phase 2.",
+      "recorded_at": "2026-12-11T20:16:41.689Z"
+    },
+    {
+      "kind": "adr",
+      "id": "0004",
+      "evidence": "Verified by service/tests/test_api_v1.py (37 tests covering Origin rejection, Host DNS-rebinding rejection, X-VST-Client/X-VST-Token, numeric vod_id validation, /v1/health api_version) and extension/tests/local-provider.test.ts asserting zero direct 127.0.0.1 or fetch calls in content scripts.",
+      "recorded_at": "2026-12-11T20:16:41.860Z"
+    },
+    {
+      "kind": "adr",
+      "id": "0005",
+      "evidence": "Phase 1 scope verified: extension/tests/core.test.ts verifies exclusive extension ownership and corruption recovery of chrome.storage.local preferences; service/ writes no user preferences and creates no temp audio files. Persistent disk cache restart and temp cleanup tests follow in Phase 2.",
+      "recorded_at": "2026-12-11T20:16:42.032Z"
+    },
+    {
+      "kind": "scenario",
+      "id": "graceful-degradation",
+      "evidence": "Verified by extension/tests/local-provider.test.ts (offline, timeout, 401/403/500), extension/tests/overlay.test.ts (empty overlay on provider failure + popup error rendering), and service/tests/test_api_v1.py (safe 500 error envelope without stack trace leaks).",
+      "recorded_at": "2026-12-11T20:16:42.198Z"
+    },
+    {
+      "kind": "scenario",
+      "id": "language-filter-sync",
+      "evidence": "Phase 1 scope verified: extension/tests/core.test.ts and extension/tests/overlay.test.ts verify active cue selection, seek resynchronization, fullscreen overlay re-parenting, and source_only contract propagation. Multilingual GPU filtering and live Twitch VOD manual check follow in Phases 3-4.",
+      "recorded_at": "2026-12-11T20:16:42.367Z"
+    },
+    {
+      "kind": "scenario",
+      "id": "provider-swappability",
+      "evidence": "Verified by extension/tests/overlay.test.ts using FakeSubtitleProvider and extension/tests/local-provider.test.ts confirming clean separation between core/content and background/local-provider.ts.",
+      "recorded_at": "2026-12-11T20:16:42.539Z"
+    }
+  ],
+  "obligations": [
+    {
+      "id": "checks-pass",
+      "signal": "always",
+      "status": "satisfied",
+      "evidence": [
+        "ev-10"
+      ]
+    },
+    {
+      "id": "living-doc",
+      "signal": "multi-unit-or-decision",
+      "status": "satisfied",
+      "evidence": [
+        "ev-12"
+      ]
+    },
+    {
+      "id": "contract-spec-and-test",
+      "signal": "public-contract",
+      "status": "satisfied",
+      "evidence": [
+        "ev-11"
+      ]
+    },
+    {
+      "id": "migration-compat-and-test",
+      "signal": "persistent-data",
+      "status": "satisfied",
+      "evidence": [
+        "ev-8"
+      ]
+    },
+    {
+      "id": "trust-review",
+      "signal": "security-boundary",
+      "status": "satisfied",
+      "evidence": [
+        "ev-9"
+      ]
+    },
+    {
+      "id": "adr-impact-declaration",
+      "signal": "adr-or-quality-attribute",
+      "status": "satisfied",
+      "evidence": [
+        "ev-4"
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "id": "open-facts",
+      "status": "resolved",
+      "opened_turn": 0,
+      "recommendations": [
+        {
+          "question": "What default loopback port (e.g. 127.0.0.1:8765), aligned window duration in seconds (30s or 60s), and default language pair (en -> es, source_only: true) should the walking skeleton use?",
+          "answer": "Default loopback 127.0.0.1:8765, 30s aligned windows, default pair en -> es with source_only: true."
+        },
+        {
+          "question": "When stored preferences in chrome.storage.local are missing or corrupted, should we silently fall back to defaults or also display a non-blocking notice in the popup?",
+          "answer": "Fall back to defaults and show a brief non-blocking notice in the popup when corrupted stored preferences are reset."
+        },
+        {
+          "question": "With delivery.language set to en, should visible UI copy in the extension popup and status labels be in English (en) or Spanish (es)?",
+          "answer": "English (en) to match delivery.language and public repository."
+        },
+        {
+          "question": "Should the Twitch subtitle overlay use aria-live=polite, high-contrast semi-opaque styling with pointer-events: none (never blocking player controls), and keyboard-accessible labeled controls in the popup?",
+          "answer": "Yes: aria-live=polite, high-contrast semi-opaque overlay with pointer-events: none, and keyboard-accessible labeled popup controls."
+        },
+        {
+          "question": "For /v1 HTTP errors (403 invalid Origin, 401 missing/invalid header or token, 422 invalid vod_id or window bounds using { error: { code, message } }) and service offline, should the video overlay stay empty and surface diagnostics only in the popup?",
+          "answer": "Yes: 403 invalid Origin, 401 missing/invalid protocol header or token, 422 invalid vod_id/window bounds with { error: { code, message } }; keep video overlay empty and show diagnostics only in the popup."
+        }
+      ],
+      "answer": "todo lo recomendado (1: 127.0.0.1:8765, 30s aligned windows, en->es source_only=true; 2: fallback to defaults + non-blocking popup notice on corruption; 3: English UI copy; 4: aria-live=polite, high-contrast pointer-events:none overlay + keyboard-accessible popup; 5: 403 invalid Origin, 401 invalid header/token, 422 invalid vod_id/window with {error:{code,message}}, empty overlay and diagnostics only in popup)",
+      "source": "user-unverified",
+      "resolved_at": "2026-12-11T20:07:10.488Z",
+      "resolved_turn": null,
+      "declared_source": "user",
+      "unverified_reason": "no turn count in .ospec/turns: no end-of-turn hook ran in this workspace"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev-1",
+      "kind": "migration-test",
+      "obligation": "migration-compat-and-test",
+      "recorded_at": "2026-12-11T20:16:24.243Z",
+      "detail": {
+        "run": "run-1",
+        "tree": "sha256:1ed00eec4497a5fcadbaa1c0ad2bc0e403d645294c8f31f860bad026b18056d4",
+        "plan": "Preferences in chrome.storage.local use explicit schemaVersion: 1 under key vst.preferences. Missing storage uses defaults without notice; partial v1 records fill missing fields forward-compatibly; corrupted, unsafe serviceUrl, or unsupported future schemaVersion payloads roll back cleanly to DEFAULT_PREFERENCES, persist sanitized defaults, and show a non-blocking popup notice without blocking playback."
+      }
+    },
+    {
+      "id": "ev-2",
+      "kind": "check-run",
+      "obligation": "checks-pass",
+      "recorded_at": "2026-12-11T20:16:48.937Z",
+      "detail": {
+        "tree": "sha256:03636e9c1649961229cdcfb51b73a653a8439a366766be77f61a0fc26295a84f",
+        "runs": [
+          "run-2",
+          "run-3",
+          "run-4"
+        ]
+      }
+    },
+    {
+      "id": "ev-3",
+      "kind": "contract-spec-and-test",
+      "obligation": "contract-spec-and-test",
+      "recorded_at": "2026-12-11T20:16:48.937Z",
+      "detail": {
+        "tree": "sha256:03636e9c1649961229cdcfb51b73a653a8439a366766be77f61a0fc26295a84f",
+        "check": "ev-2",
+        "documents": [
+          "contracts/local-service-v1.openapi.yaml"
+        ],
+        "tests": [
+          "extension/tests/core.test.ts",
+          "extension/tests/local-provider.test.ts",
+          "extension/tests/overlay.test.ts",
+          "service/tests/test_api_v1.py"
+        ]
+      }
+    },
+    {
+      "id": "ev-4",
+      "kind": "adr-impact-declaration",
+      "obligation": "adr-impact-declaration",
+      "recorded_at": "2026-12-11T20:16:48.937Z",
+      "detail": {
+        "refs": [
+          "adr:0001 conforms",
+          "adr:0002 conforms",
+          "adr:0004 conforms",
+          "adr:0005 conforms",
+          "scenario:graceful-degradation conforms",
+          "scenario:language-filter-sync conforms",
+          "scenario:provider-swappability conforms"
+        ],
+        "records": []
+      }
+    },
+    {
+      "id": "ev-5",
+      "kind": "frozen-review",
+      "obligation": "trust-review",
+      "recorded_at": "2026-12-11T20:21:02.120Z",
+      "detail": {
+        "lineage_id": "sha256:3cdf9831a981f646d41a23dd7127c25764cb700a43226a1cc1c2c9866033da38",
+        "candidate_id": "sha256:6032bb623e3a44668d09f42c21aed32579aadd3146cf90d1cb06c7370d2b7307",
+        "candidate_tree": "70da152d85ef43c4555340fdb877b2170a85f254",
+        "findings_digest": "sha256:51a56ad58a03cf52bdab54f507f90a81ff58c7a465b56dddcc38ee92f0d94cf9",
+        "attestation": "relayed"
+      }
+    },
+    {
+      "id": "ev-6",
+      "kind": "check-run",
+      "obligation": "checks-pass",
+      "recorded_at": "2026-12-11T20:22:03.415Z",
+      "detail": {
+        "tree": "sha256:afbf9fad50e11e5c4591935d7b25219700a643dfda7d3801cc6cacf6afc64487",
+        "runs": [
+          "run-5",
+          "run-6",
+          "run-7"
+        ]
+      }
+    },
+    {
+      "id": "ev-7",
+      "kind": "contract-spec-and-test",
+      "obligation": "contract-spec-and-test",
+      "recorded_at": "2026-12-11T20:22:03.415Z",
+      "detail": {
+        "tree": "sha256:afbf9fad50e11e5c4591935d7b25219700a643dfda7d3801cc6cacf6afc64487",
+        "check": "ev-6",
+        "documents": [
+          "contracts/local-service-v1.openapi.yaml"
+        ],
+        "tests": [
+          "extension/tests/core.test.ts",
+          "extension/tests/local-provider.test.ts",
+          "extension/tests/overlay.test.ts",
+          "service/tests/test_api_v1.py"
+        ]
+      }
+    },
+    {
+      "id": "ev-8",
+      "kind": "migration-test",
+      "obligation": "migration-compat-and-test",
+      "recorded_at": "2026-12-11T20:22:12.904Z",
+      "detail": {
+        "run": "run-8",
+        "tree": "sha256:e544a2f367442901ab5142282ed4c7214c23e4a836e737107a3d760e65a27bbf",
+        "plan": "Preferences in chrome.storage.local use explicit schemaVersion: 1 under key vst.preferences with TRUSTED_CONTEXTS isolation. Missing storage uses defaults without notice; partial v1 records fill missing fields forward-compatibly; corrupted, unsafe serviceUrl, or unsupported future schemaVersion payloads roll back cleanly to DEFAULT_PREFERENCES, persist sanitized defaults, and show a non-blocking popup notice without blocking playback."
+      }
+    },
+    {
+      "id": "ev-9",
+      "kind": "frozen-review",
+      "obligation": "trust-review",
+      "recorded_at": "2026-12-11T20:26:20.318Z",
+      "detail": {
+        "lineage_id": "sha256:3cdf9831a981f646d41a23dd7127c25764cb700a43226a1cc1c2c9866033da38",
+        "candidate_id": "sha256:6032bb623e3a44668d09f42c21aed32579aadd3146cf90d1cb06c7370d2b7307",
+        "candidate_tree": "aa52ab5db51853a229db8de20b6361dc54f94646",
+        "findings_digest": "sha256:51a56ad58a03cf52bdab54f507f90a81ff58c7a465b56dddcc38ee92f0d94cf9",
+        "correction": "advisory",
+        "attestation": "relayed"
+      }
+    },
+    {
+      "id": "ev-10",
+      "kind": "check-run",
+      "obligation": "checks-pass",
+      "recorded_at": "2026-12-11T20:26:22.735Z",
+      "detail": {
+        "tree": "sha256:afbf9fad50e11e5c4591935d7b25219700a643dfda7d3801cc6cacf6afc64487",
+        "runs": [
+          "run-9",
+          "run-10",
+          "run-11"
+        ]
+      }
+    },
+    {
+      "id": "ev-11",
+      "kind": "contract-spec-and-test",
+      "obligation": "contract-spec-and-test",
+      "recorded_at": "2026-12-11T20:26:22.735Z",
+      "detail": {
+        "tree": "sha256:afbf9fad50e11e5c4591935d7b25219700a643dfda7d3801cc6cacf6afc64487",
+        "check": "ev-10",
+        "documents": [
+          "contracts/local-service-v1.openapi.yaml"
+        ],
+        "tests": [
+          "extension/tests/core.test.ts",
+          "extension/tests/local-provider.test.ts",
+          "extension/tests/overlay.test.ts",
+          "service/tests/test_api_v1.py"
+        ]
+      }
+    },
+    {
+      "id": "ev-12",
+      "kind": "living-doc-current",
+      "obligation": "living-doc",
+      "recorded_at": "2026-12-11T20:26:40.360Z"
+    }
+  ],
+  "base": "13b4686d0282fa1f308bface0aed2d9c95d649b1",
+  "runs": [
+    {
+      "id": "run-1",
+      "purpose": "migration-test",
+      "command": "pnpm --dir extension test",
+      "exit_code": 0,
+      "output_sha256": "sha256:a8e4c0540af990d92f95d931a9d11a294591abe782eb077282a0f1ae15d9d97f",
+      "tree": "sha256:1ed00eec4497a5fcadbaa1c0ad2bc0e403d645294c8f31f860bad026b18056d4",
+      "recorded_at": "2026-12-11T20:16:24.243Z"
+    },
+    {
+      "id": "run-2",
+      "purpose": "checks",
+      "name": "test",
+      "command": "pnpm --dir extension test && uv run --project service pytest",
+      "exit_code": 0,
+      "output_sha256": "sha256:123227ccd89250843fd353f80b1b7f236353a7734ffe587176491898dccf82d9",
+      "tree": "sha256:03636e9c1649961229cdcfb51b73a653a8439a366766be77f61a0fc26295a84f",
+      "recorded_at": "2026-12-11T20:16:48.937Z"
+    },
+    {
+      "id": "run-3",
+      "purpose": "checks",
+      "name": "lint",
+      "command": "pnpm --dir extension lint && uv run --project service ruff check .",
+      "exit_code": 0,
+      "output_sha256": "sha256:7fbbec9850287cb67c52e9504ba31c022e3b12ae010ed76d4c838bfba797555e",
+      "tree": "sha256:03636e9c1649961229cdcfb51b73a653a8439a366766be77f61a0fc26295a84f",
+      "recorded_at": "2026-12-11T20:16:48.937Z"
+    },
+    {
+      "id": "run-4",
+      "purpose": "checks",
+      "name": "typecheck",
+      "command": "pnpm --dir extension typecheck",
+      "exit_code": 0,
+      "output_sha256": "sha256:8366207267355d3e3d5bf3bf6e8c94c5f93f6078c34f08973fa2b38cdda6cc92",
+      "tree": "sha256:03636e9c1649961229cdcfb51b73a653a8439a366766be77f61a0fc26295a84f",
+      "recorded_at": "2026-12-11T20:16:48.937Z"
+    },
+    {
+      "id": "run-5",
+      "purpose": "checks",
+      "name": "test",
+      "command": "pnpm --dir extension test && uv run --project service pytest",
+      "exit_code": 0,
+      "output_sha256": "sha256:51d183fc4437ba53bdae156c7a518b78f94906a8886c9c7fea7ea3f6a1a96155",
+      "tree": "sha256:afbf9fad50e11e5c4591935d7b25219700a643dfda7d3801cc6cacf6afc64487",
+      "recorded_at": "2026-12-11T20:22:03.415Z"
+    },
+    {
+      "id": "run-6",
+      "purpose": "checks",
+      "name": "lint",
+      "command": "pnpm --dir extension lint && uv run --project service ruff check .",
+      "exit_code": 0,
+      "output_sha256": "sha256:7fbbec9850287cb67c52e9504ba31c022e3b12ae010ed76d4c838bfba797555e",
+      "tree": "sha256:afbf9fad50e11e5c4591935d7b25219700a643dfda7d3801cc6cacf6afc64487",
+      "recorded_at": "2026-12-11T20:22:03.415Z"
+    },
+    {
+      "id": "run-7",
+      "purpose": "checks",
+      "name": "typecheck",
+      "command": "pnpm --dir extension typecheck",
+      "exit_code": 0,
+      "output_sha256": "sha256:8366207267355d3e3d5bf3bf6e8c94c5f93f6078c34f08973fa2b38cdda6cc92",
+      "tree": "sha256:afbf9fad50e11e5c4591935d7b25219700a643dfda7d3801cc6cacf6afc64487",
+      "recorded_at": "2026-12-11T20:22:03.415Z"
+    },
+    {
+      "id": "run-8",
+      "purpose": "migration-test",
+      "command": "pnpm --dir extension test",
+      "exit_code": 0,
+      "output_sha256": "sha256:205b4fb3cf10cee6d95c6710e84e62b2738d011b07614f81a9e1a16d920a6438",
+      "tree": "sha256:e544a2f367442901ab5142282ed4c7214c23e4a836e737107a3d760e65a27bbf",
+      "recorded_at": "2026-12-11T20:22:12.904Z"
+    },
+    {
+      "id": "run-9",
+      "purpose": "checks",
+      "name": "test",
+      "command": "pnpm --dir extension test && uv run --project service pytest",
+      "exit_code": 0,
+      "output_sha256": "sha256:e8bce0f0b32039b2ce346468976051c2442b898e8f366471031fb4ade4a17438",
+      "tree": "sha256:afbf9fad50e11e5c4591935d7b25219700a643dfda7d3801cc6cacf6afc64487",
+      "recorded_at": "2026-12-11T20:26:22.735Z"
+    },
+    {
+      "id": "run-10",
+      "purpose": "checks",
+      "name": "lint",
+      "command": "pnpm --dir extension lint && uv run --project service ruff check .",
+      "exit_code": 0,
+      "output_sha256": "sha256:7fbbec9850287cb67c52e9504ba31c022e3b12ae010ed76d4c838bfba797555e",
+      "tree": "sha256:afbf9fad50e11e5c4591935d7b25219700a643dfda7d3801cc6cacf6afc64487",
+      "recorded_at": "2026-12-11T20:26:22.735Z"
+    },
+    {
+      "id": "run-11",
+      "purpose": "checks",
+      "name": "typecheck",
+      "command": "pnpm --dir extension typecheck",
+      "exit_code": 0,
+      "output_sha256": "sha256:8366207267355d3e3d5bf3bf6e8c94c5f93f6078c34f08973fa2b38cdda6cc92",
+      "tree": "sha256:afbf9fad50e11e5c4591935d7b25219700a643dfda7d3801cc6cacf6afc64487",
+      "recorded_at": "2026-12-11T20:26:22.735Z"
+    }
+  ],
+  "reviews": [
+    {
+      "schema_version": 2,
+      "lineage_id": "sha256:3cdf9831a981f646d41a23dd7127c25764cb700a43226a1cc1c2c9866033da38",
+      "generation": 1,
+      "predecessor_lineage_id": null,
+      "migration": null,
+      "recovery": null,
+      "revision": 3,
+      "status": "approved",
+      "genesis": {
+        "candidate": {
+          "projection": "idd-tree-diff/v1",
+          "base_tree": "b4fae73a95c5d798a90d3578bc7756dfdb9b7c43",
+          "candidate_tree": "70da152d85ef43c4555340fdb877b2170a85f254",
+          "paths": [
+            ".gitignore",
+            "contracts/local-service-v1.openapi.yaml",
+            "extension/eslint.config.js",
+            "extension/package.json",
+            "extension/pnpm-lock.yaml",
+            "extension/pnpm-workspace.yaml",
+            "extension/public/manifest.json",
+            "extension/src/background/index.ts",
+            "extension/src/background/local-provider.ts",
+            "extension/src/content/index.ts",
+            "extension/src/content/overlay.ts",
+            "extension/src/core/preferences.ts",
+            "extension/src/core/provider.ts",
+            "extension/src/core/twitch.ts",
+            "extension/src/core/types.ts",
+            "extension/src/core/windowing.ts",
+            "extension/src/popup/index.html",
+            "extension/src/popup/index.ts",
+            "extension/src/popup/styles.css",
+            "extension/tests/core.test.ts",
+            "extension/tests/local-provider.test.ts",
+            "extension/tests/overlay.test.ts",
+            "extension/tsconfig.json",
+            "extension/vite.config.ts",
+            "service/pyproject.toml",
+            "service/src/vod_sub_service/__init__.py",
+            "service/src/vod_sub_service/api/__init__.py",
+            "service/src/vod_sub_service/api/app.py",
+            "service/src/vod_sub_service/api/schemas.py",
+            "service/src/vod_sub_service/api/security.py",
+            "service/src/vod_sub_service/main.py",
+            "service/tests/test_api_v1.py",
+            "service/uv.lock"
+          ],
+          "diff_hash": "sha256:54ed81fc7f97f1b1932d98aa1b53a14ed8953713d5414746d8b70d271f9a6e99",
+          "paths_digest": "sha256:384479655d914ab3048e88f2891a6f2e8c8284d8256d83b31a8dbc4b9ebc1aef",
+          "authored_lines": 6862,
+          "original_changed_lines": 6862
+        },
+        "candidate_id": "sha256:6032bb623e3a44668d09f42c21aed32579aadd3146cf90d1cb06c7370d2b7307",
+        "paths": [
+          ".gitignore",
+          "contracts/local-service-v1.openapi.yaml",
+          "extension/eslint.config.js",
+          "extension/package.json",
+          "extension/pnpm-lock.yaml",
+          "extension/pnpm-workspace.yaml",
+          "extension/public/manifest.json",
+          "extension/src/background/index.ts",
+          "extension/src/background/local-provider.ts",
+          "extension/src/content/index.ts",
+          "extension/src/content/overlay.ts",
+          "extension/src/core/preferences.ts",
+          "extension/src/core/provider.ts",
+          "extension/src/core/twitch.ts",
+          "extension/src/core/types.ts",
+          "extension/src/core/windowing.ts",
+          "extension/src/popup/index.html",
+          "extension/src/popup/index.ts",
+          "extension/src/popup/styles.css",
+          "extension/tests/core.test.ts",
+          "extension/tests/local-provider.test.ts",
+          "extension/tests/overlay.test.ts",
+          "extension/tsconfig.json",
+          "extension/vite.config.ts",
+          "service/pyproject.toml",
+          "service/src/vod_sub_service/__init__.py",
+          "service/src/vod_sub_service/api/__init__.py",
+          "service/src/vod_sub_service/api/app.py",
+          "service/src/vod_sub_service/api/schemas.py",
+          "service/src/vod_sub_service/api/security.py",
+          "service/src/vod_sub_service/main.py",
+          "service/tests/test_api_v1.py",
+          "service/uv.lock"
+        ],
+        "classification": "high-risk",
+        "selected_domains": [
+          "trust"
+        ],
+        "evidence_fingerprint": "70da152d85ef43c4555340fdb877b2170a85f254",
+        "original_changed_lines": 6862,
+        "authored_lines": 6862
+      },
+      "current_candidate_id": "sha256:6032bb623e3a44668d09f42c21aed32579aadd3146cf90d1cb06c7370d2b7307",
+      "current_candidate": {
+        "projection": "idd-tree-diff/v1",
+        "base_tree": "b4fae73a95c5d798a90d3578bc7756dfdb9b7c43",
+        "candidate_tree": "70da152d85ef43c4555340fdb877b2170a85f254",
+        "paths": [
+          ".gitignore",
+          "contracts/local-service-v1.openapi.yaml",
+          "extension/eslint.config.js",
+          "extension/package.json",
+          "extension/pnpm-lock.yaml",
+          "extension/pnpm-workspace.yaml",
+          "extension/public/manifest.json",
+          "extension/src/background/index.ts",
+          "extension/src/background/local-provider.ts",
+          "extension/src/content/index.ts",
+          "extension/src/content/overlay.ts",
+          "extension/src/core/preferences.ts",
+          "extension/src/core/provider.ts",
+          "extension/src/core/twitch.ts",
+          "extension/src/core/types.ts",
+          "extension/src/core/windowing.ts",
+          "extension/src/popup/index.html",
+          "extension/src/popup/index.ts",
+          "extension/src/popup/styles.css",
+          "extension/tests/core.test.ts",
+          "extension/tests/local-provider.test.ts",
+          "extension/tests/overlay.test.ts",
+          "extension/tsconfig.json",
+          "extension/vite.config.ts",
+          "service/pyproject.toml",
+          "service/src/vod_sub_service/__init__.py",
+          "service/src/vod_sub_service/api/__init__.py",
+          "service/src/vod_sub_service/api/app.py",
+          "service/src/vod_sub_service/api/schemas.py",
+          "service/src/vod_sub_service/api/security.py",
+          "service/src/vod_sub_service/main.py",
+          "service/tests/test_api_v1.py",
+          "service/uv.lock"
+        ],
+        "diff_hash": "sha256:54ed81fc7f97f1b1932d98aa1b53a14ed8953713d5414746d8b70d271f9a6e99",
+        "paths_digest": "sha256:384479655d914ab3048e88f2891a6f2e8c8284d8256d83b31a8dbc4b9ebc1aef",
+        "authored_lines": 6862,
+        "original_changed_lines": 6862
+      },
+      "lenses": {
+        "trust": {
+          "selected": true,
+          "status": "completed",
+          "request_id": "1-walking-skeleton:lens-start:1:0",
+          "result_digest": "sha256:52b16baacf11e5f3f722400925cd685955a732f1dc9e2a89bc6a579f6fa82e12",
+          "result": {
+            "findings": [
+              {
+                "severity": "WARNING",
+                "summary": "Twitch tab content scripts receive authToken and serviceUrl through chrome.storage.local's default TRUSTED_AND_UNTRUSTED_CONTEXTS access level and content/index.ts:127-142's storage.onChanged listener, bypassing background/index.ts's sender.tab restriction on GET_PREFERENCES and SAVE_PREFERENCES.",
+                "acceptance_criteria": "Restrict chrome.storage.local to TRUSTED_CONTEXTS (or isolate authToken and serviceUrl outside tab-accessible storage) so Twitch tab content scripts cannot read, write, or receive authToken or serviceUrl via chrome.storage, while preference updates still propagate redacted PublicPlaybackPreferences to active Twitch VOD overlay sessions."
+              }
+            ]
+          },
+          "operation": null,
+          "result_request_id": "1-walking-skeleton:lens-result:1:1"
+        },
+        "runtime": {
+          "selected": false,
+          "status": "skipped",
+          "request_id": null,
+          "result_digest": null,
+          "result": null,
+          "operation": null
+        },
+        "evolution": {
+          "selected": false,
+          "status": "skipped",
+          "request_id": null,
+          "result_digest": null,
+          "result": null,
+          "operation": null
+        },
+        "efficiency": {
+          "selected": false,
+          "status": "skipped",
+          "request_id": null,
+          "result_digest": null,
+          "result": null,
+          "operation": null
+        }
+      },
+      "findings": [
+        {
+          "id": "F-30692c0b4947f49d",
+          "owner": "trust",
+          "severity": "WARNING",
+          "summary": "Twitch tab content scripts receive authToken and serviceUrl through chrome.storage.local's default TRUSTED_AND_UNTRUSTED_CONTEXTS access level and content/index.ts:127-142's storage.onChanged listener, bypassing background/index.ts's sender.tab restriction on GET_PREFERENCES and SAVE_PREFERENCES.",
+          "acceptance_criteria": "Restrict chrome.storage.local to TRUSTED_CONTEXTS (or isolate authToken and serviceUrl outside tab-accessible storage) so Twitch tab content scripts cannot read, write, or receive authToken or serviceUrl via chrome.storage, while preference updates still propagate redacted PublicPlaybackPreferences to active Twitch VOD overlay sessions.",
+          "blocking": false,
+          "resolution": "advisory"
+        }
+      ],
+      "findings_digest": "sha256:51a56ad58a03cf52bdab54f507f90a81ff58c7a465b56dddcc38ee92f0d94cf9",
+      "correction_budget": {
+        "limit_lines": 200,
+        "used_lines": 0,
+        "failed_attempts": 0,
+        "max_failed_attempts": 3
+      },
+      "correction_history": [],
+      "validation_history": [],
+      "follow_ups": [],
+      "pending_operation": null,
+      "pending_correction": null,
+      "terminal_reason": "no-unresolved-blocking-findings"
+    }
+  ],
+  "advisory_corrections": [
+    {
+      "lineage_id": "sha256:3cdf9831a981f646d41a23dd7127c25764cb700a43226a1cc1c2c9866033da38",
+      "status": "passed",
+      "finding_ids": [
+        "F-30692c0b4947f49d"
+      ],
+      "paths": [
+        "extension/src/background/index.ts",
+        "extension/src/content/index.ts",
+        "extension/src/core/types.ts",
+        "extension/tests/local-provider.test.ts"
+      ],
+      "changed_lines": 149,
+      "candidate_tree": "aa52ab5db51853a229db8de20b6361dc54f94646",
+      "diff_hash": "sha256:dbf000abe61b79ff589438c549cb16141e32565326c0820caf30b280e29ed258",
+      "recorded_at": "2026-12-11T20:22:13.063Z",
+      "validation": {
+        "recorded_at": "2026-12-11T20:26:20.318Z",
+        "outcomes": [
+          {
+            "id": "F-30692c0b4947f49d",
+            "status": "resolved"
+          }
+        ],
+        "regression": {
+          "detected": false,
+          "evidence": [
+            "idd/1-walking-skeleton/state.yaml run-8: pnpm --dir extension test exited 0 at 2026-12-11T20:22:12.904Z on tree sha256:e544a2f367442901ab5142282ed4c7214c23e4a836e737107a3d760e65a27bbf.",
+            "idd/1-walking-skeleton/state.yaml runs 5-7: extension test + pytest, extension lint + ruff, and extension typecheck exited 0 at 2026-12-11T20:22:03.415Z on tree sha256:afbf9fad50e11e5c4591935d7b25219700a643dfda7d3801cc6cacf6afc64487.",
+            "extension/tests/local-provider.test.ts:242-308 asserts tab sender isolation on GET_PREFERENCES/SAVE_PREFERENCES, redacted PublicPlaybackPreferences on onPlaybackPreferencesChanged and GET_PLAYBACK_CONFIG, and zero chrome.storage/fetch/127.0.0.1 in content scripts.",
+            "Inspected extension/src/background/index.ts, extension/src/content/index.ts, and extension/src/core/types.ts: TRUSTED_CONTEXTS access level and PLAYBACK_CONFIG_PORT_NAME port broadcast preserve OverlaySession preference updates without breaking core or overlay tests."
+          ]
+        },
+        "follow_ups": [
+          {
+            "owner": "runtime",
+            "summary": "playbackPorts in extension/src/background/index.ts:255-282 is volatile SW memory and content/index.ts:91-95,128-131 clears/reconnects configPort without fetching GET_PLAYBACK_CONFIG, so updates after MV3 SW idle sleep on visible DOM-static tabs wait until visibilitychange. Consider chrome.tabs.sendMessage or reconnect sync, plus runtime tests for port broadcast and OverlaySession.updatePreferences."
+          },
+          {
+            "owner": "trust",
+            "summary": "extension/src/background/index.ts:251-253 fires chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }) without awaiting, runtime.onStartup/onInstalled listeners, or unit-test coverage; extension/tests/local-provider.test.ts:290 omits checking serviceUrl on GET_PLAYBACK_CONFIG. Re-run lint and typecheck on the final tree (run-6/run-7 ran on tree sha256:afbf9fad prior to run-8)."
+          }
+        ]
+      }
+    }
+  ],
+  "closed_at": "2026-12-11T20:26:40.360Z"
+}

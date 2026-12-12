@@ -1,0 +1,302 @@
+openapi: 3.1.0
+info:
+  title: vod-sub-translator Local Service API
+  version: 1.0.0
+  description: >
+    Versioned loopback HTTP contract (127.0.0.1) between the vod-sub-translator
+    Chromium MV3 background service worker and the local Linux companion service.
+servers:
+  - url: http://127.0.0.1:8765
+    description: Local loopback companion service
+paths:
+  /v1/health:
+    get:
+      operationId: getHealth
+      summary: Check local service availability, API version, and compute device
+      parameters:
+        - $ref: '#/components/parameters/ClientHeader'
+        - $ref: '#/components/parameters/OptionalTokenHeader'
+      responses:
+        '200':
+          description: Service is reachable and reports contract version and capabilities
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        '401':
+          description: Missing or invalid protocol header or auth token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Disallowed Origin or Host header
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/windows:
+    post:
+      operationId: processWindow
+      summary: Request translated subtitle cues for one aligned VOD audio window
+      parameters:
+        - $ref: '#/components/parameters/ClientHeader'
+        - $ref: '#/components/parameters/OptionalTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WindowRequest'
+      responses:
+        '200':
+          description: Structured subtitle cues for the requested aligned time window
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WindowResponse'
+        '401':
+          description: Missing or invalid protocol header or auth token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Disallowed Origin/Host header, or private/subscriber-only/restricted Twitch VOD (vod_unavailable)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Twitch VOD was not found or has been deleted (vod_not_found)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation error (non-numeric vod_id, invalid window bounds, invalid language code, or unsupported_language_pair when no local OPUS-MT model is configured)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Unexpected local service error (internal_error) or sanitized STT/translation inference failure (pipeline_execution_failed)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: Upstream Twitch or bounded Audio_Only extraction failure (audio_extraction_failed)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Required local extractor tools (extractor_unavailable) or multilingual STT/translation runtime/device (pipeline_unavailable) are unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '504':
+          description: Audio stream resolution or window extraction timed out (audio_extraction_timeout)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  parameters:
+    ClientHeader:
+      name: X-VST-Client
+      in: header
+      required: true
+      description: Protocol client identifier (e.g. extension/0.1.0)
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9._/-]{1,64}$'
+    OptionalTokenHeader:
+      name: X-VST-Token
+      in: header
+      required: false
+      description: Optional shared local token required when VST_AUTH_TOKEN is configured
+      schema:
+        type: string
+  schemas:
+    HealthCapabilities:
+      type: object
+      additionalProperties: false
+      required:
+        - windowed_audio
+        - source_lang_filter
+        - cache
+      properties:
+        windowed_audio:
+          type: boolean
+        source_lang_filter:
+          type: boolean
+        cache:
+          type: boolean
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+        - api_version
+        - service_version
+        - device
+        - mode
+        - default_window_sec
+        - capabilities
+      properties:
+        status:
+          type: string
+          enum:
+            - ok
+            - degraded
+        api_version:
+          type: string
+          const: '1'
+        service_version:
+          type: string
+        device:
+          type: string
+          enum:
+            - cuda
+            - cpu
+        mode:
+          type: string
+          enum:
+            - stub
+            - local
+        default_window_sec:
+          type: integer
+          minimum: 1
+          maximum: 120
+        capabilities:
+          $ref: '#/components/schemas/HealthCapabilities'
+    WindowRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - vod_id
+        - window_start_sec
+        - window_end_sec
+        - source_lang
+        - target_lang
+      properties:
+        vod_id:
+          type: string
+          pattern: '^[0-9]{1,20}$'
+          description: Strictly numeric Twitch public VOD identifier
+        window_start_sec:
+          type: number
+          minimum: 0
+        window_end_sec:
+          type: number
+          exclusiveMinimum: 0
+        source_lang:
+          type: string
+          pattern: '^[a-z]{2,3}$'
+        target_lang:
+          type: string
+          pattern: '^[a-z]{2,3}$'
+        source_only:
+          type: boolean
+          default: true
+    SubtitleCue:
+      type: object
+      additionalProperties: false
+      required:
+        - start_sec
+        - end_sec
+        - text
+        - detected_lang
+      properties:
+        start_sec:
+          type: number
+          minimum: 0
+        end_sec:
+          type: number
+          exclusiveMinimum: 0
+        text:
+          type: string
+        detected_lang:
+          type: string
+          pattern: '^[a-z]{2,3}$'
+    WindowResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - api_version
+        - vod_id
+        - window_start_sec
+        - window_end_sec
+        - source_lang
+        - target_lang
+        - source_only
+        - cached
+        - cues
+      properties:
+        api_version:
+          type: string
+          const: '1'
+        vod_id:
+          type: string
+          pattern: '^[0-9]{1,20}$'
+        window_start_sec:
+          type: number
+          minimum: 0
+        window_end_sec:
+          type: number
+          exclusiveMinimum: 0
+        source_lang:
+          type: string
+          pattern: '^[a-z]{2,3}$'
+        target_lang:
+          type: string
+          pattern: '^[a-z]{2,3}$'
+        source_only:
+          type: boolean
+        cached:
+          type: boolean
+        cues:
+          type: array
+          items:
+            $ref: '#/components/schemas/SubtitleCue'
+    ErrorDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - message
+        - code
+      properties:
+        field:
+          type:
+            - string
+            - 'null'
+        message:
+          type: string
+        code:
+          type: string
+    ErrorPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/ErrorDetail'
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - error
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorPayload'

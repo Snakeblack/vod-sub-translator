@@ -1,0 +1,560 @@
+{
+  "schema": "idd-state/v1",
+  "change": "4-look-ahead-scheduler-mvp",
+  "mode": "idd",
+  "status": "closed",
+  "intent": {
+    "request": "Work roadmap item 4 of docs/roadmap.md: Planificador look-ahead, manejo de saltos y cierre de MVP. Name its change 4-<slug>, so the roadmap counts it done.",
+    "requested_at": "2026-12-11T21:04:39.290Z",
+    "kind": "feature",
+    "summary": "Implement look-ahead window scheduler with end-to-end seek cancellation, complete popup controls and error diagnostics, optional systemd --user unit, and MVP verification runbook",
+    "acceptance": "LookAheadWindowScheduler in extension/src/core/ schedules the active window and configurable look-ahead horizon strictly behind SubtitleProvider with bounded concurrency, seek debouncing/cancellation propagated end-to-end through the background service worker to local HTTP fetch, bounded LRU memory caching, and clean error backoff; popup exposes full MVP controls (enable, source/target languages with swap, source-only toggle, window duration, look-ahead buffer, loopback service URL, optional auth token) plus structured service capabilities and actionable error diagnostics with clear/retry actions; hardened optional systemd --user unit and env example operate strictly on 127.0.0.1; README.md and docs/mvp-verification.md document setup and real multilingual Twitch VOD verification; all checks (test, lint, typecheck) and extension build pass."
+  },
+  "facts": {
+    "coverage": [
+      {
+        "category": "inputs",
+        "question": "What defaults and limits should apply to lookAheadWindows, scheduler concurrency, seek scrub debounce, separate health vs window HTTP timeouts, popup window-duration options, and the systemd --user unit ExecStart/restart configuration?"
+      },
+      {
+        "category": "uniqueness",
+        "question": "How should the look-ahead scheduler deduplicate and prioritize active vs look-ahead windows, preserve an in-flight next window on natural playback transition, bound its in-memory LRU cache, clip look-ahead windows against known VOD duration, and isolate window cancellation per tab?"
+      },
+      {
+        "category": "persistence",
+        "question": "How should lookAheadWindows be stored in chrome.storage.local (schemaVersion 1) with backward compatibility for existing stored preferences, and how should loopback serviceUrl and optional authToken edits be validated and saved without leaking secrets to Twitch tabs?"
+      },
+      {
+        "category": "copy",
+        "question": "Which controls, language selector options with built-in OPUS-MT pair hints, capability indicators, diagnostic labels, and documentation language should the popup UI, README.md, and docs/mvp-verification.md use?"
+      },
+      {
+        "category": "url-state",
+        "cite": {
+          "kind": "path",
+          "path": "docs/architecture/technical-baseline.md",
+          "line": 5
+        }
+      },
+      {
+        "category": "accessibility",
+        "question": "What keyboard, ARIA live/validation, focus, contrast, and non-blocking overlay accessibility rules should the expanded popup controls, collapsible connection settings, and diagnostics follow?"
+      },
+      {
+        "category": "errors",
+        "question": "How should the scheduler classify transient vs non-retryable errors and apply backoff, keep user-initiated seek aborts out of diagnostics.lastError, map degraded health status, and present actionable error recovery hints and clear/retry controls in the popup without disrupting Twitch playback?"
+      }
+    ]
+  },
+  "plan": {
+    "paths": [
+      "README.md",
+      "deploy/systemd/service.env.example",
+      "deploy/systemd/vod-sub-service.service",
+      "docs/mvp-verification.md",
+      "extension/src/background/index.ts",
+      "extension/src/background/local-provider.ts",
+      "extension/src/content/index.ts",
+      "extension/src/content/overlay.ts",
+      "extension/src/core/preferences.ts",
+      "extension/src/core/scheduler.ts",
+      "extension/src/core/types.ts",
+      "extension/src/core/windowing.ts",
+      "extension/src/popup/index.html",
+      "extension/src/popup/index.ts",
+      "extension/src/popup/styles.css",
+      "extension/tests/core.test.ts",
+      "extension/tests/local-provider.test.ts",
+      "extension/tests/overlay.test.ts",
+      "extension/tests/scheduler.test.ts",
+      "service/tests/test_systemd_unit.py"
+    ],
+    "work_units": 4,
+    "decision": true,
+    "operations": [],
+    "decisions": [
+      "Place LookAheadWindowScheduler in extension/src/core/scheduler.ts depending solely on SubtitleProvider with maxConcurrent=1 so GPU work is never contended by stale prefetch windows and Phase 5 BrowserWebGPUProvider can reuse it unchanged.",
+      "Propagate AbortSignal cancellation end-to-end from content script to background fetch via requestId + CANCEL_WINDOW and tab port disconnect cleanup while enforcing sender.id and tab ownership.",
+      "Keep chrome.storage.local preferences on schemaVersion=1 by defaulting missing lookAheadWindows to 2 and restricting full preferences (serviceUrl, authToken) to trusted extension contexts.",
+      "Ship a hardened loopback-only systemd --user unit template (ExecStart=%h/.local/bin/vod-sub-service, EnvironmentFile=-%h/.config/vod-sub-translator/service.env, NoNewPrivileges=true, PrivateTmp=true) without hardcoded developer paths."
+    ]
+  },
+  "signals": [
+    {
+      "id": "always",
+      "reason": "every change with a resolved intent",
+      "source": "declaration",
+      "recorded_turn": 12
+    },
+    {
+      "id": "multi-unit-or-decision",
+      "reason": "declared 4 work units",
+      "source": "declaration",
+      "recorded_turn": 12
+    },
+    {
+      "id": "persistent-data",
+      "reason": "persistent data: touches extension/src/core/preferences.ts (matches extension/src/core/preferences.ts)",
+      "source": "declaration",
+      "recorded_turn": 12
+    },
+    {
+      "id": "security-boundary",
+      "reason": "security boundary: touches extension/src/background/index.ts and 1 more (matches extension/src/background/**)",
+      "source": "declaration",
+      "recorded_turn": 12
+    },
+    {
+      "id": "adr-or-quality-attribute",
+      "reason": "declared ADR 0001, 0002, 0004, 0005 and quality scenario graceful-degradation, language-filter-sync, provider-swappability, windowed-fast-start",
+      "source": "declaration",
+      "recorded_turn": 12
+    }
+  ],
+  "impacts": [
+    {
+      "kind": "adr",
+      "id": "0001",
+      "impact": "conforms",
+      "reason": "LookAheadWindowScheduler lives in extension/src/core/scheduler.ts depending exclusively on the SubtitleProvider port with zero HTTP, Chrome, or DOM coupling, so OverlaySession and the scheduler remain directly reusable by future Phase 5 BrowserWebGPUProvider."
+    },
+    {
+      "kind": "adr",
+      "id": "0002",
+      "impact": "conforms",
+      "reason": "Implements prioritized active-first look-ahead window scheduling (default 2 windows ahead, maxConcurrent=1), duration clipping, seek scrub debouncing, immediate end-to-end cancellation of obsolete windows on seek, natural transition into in-flight look-ahead windows, and bounded LRU session caching."
+    },
+    {
+      "kind": "adr",
+      "id": "0004",
+      "impact": "conforms",
+      "reason": "Keeps all 127.0.0.1 HTTP traffic strictly inside the background service worker, propagates AbortSignal cancellation via requestId and tab-isolated CANCEL_WINDOW/CANCEL_TAB_WINDOWS/port disconnect cleanup, validates loopback-only serviceUrl in the popup, and binds the optional systemd --user unit strictly to 127.0.0.1."
+    },
+    {
+      "kind": "adr",
+      "id": "0005",
+      "impact": "conforms",
+      "reason": "Preserves single ownership of preferences in chrome.storage.local (additive schemaVersion=1 lookAheadWindows field with TRUSTED_CONTEXTS isolation), keeps scheduler cue caching ephemeral in tab memory (bounded LRU), and leaves persistent disk subtitle caching and ephemeral audio cleanup owned solely by the local service."
+    },
+    {
+      "kind": "scenario",
+      "id": "graceful-degradation",
+      "impact": "conforms",
+      "reason": "Separates user-initiated seek aborts from error diagnostics, pauses retries on non-retryable VOD/config errors, applies bounded exponential backoff (2s-15s) on transient errors, maps /v1/health degraded status and capability indicators with actionable recovery hints and Clear/Check controls in the popup, and keeps Twitch playback completely uninterrupted."
+    },
+    {
+      "kind": "scenario",
+      "id": "language-filter-sync",
+      "impact": "conforms",
+      "reason": "Prioritizes the target window immediately on seek, preserves active cue synchronization in normal and fullscreen modes, exposes complete language selection/swap and source-language-only controls in the popup, and ships the end-to-end real multilingual Twitch VOD verification checklist in docs/mvp-verification.md."
+    },
+    {
+      "kind": "scenario",
+      "id": "provider-swappability",
+      "impact": "conforms",
+      "reason": "Verifies LookAheadWindowScheduler and OverlaySession solely against in-memory SubtitleProvider test doubles with automated structural checks forbidding HTTP/fetch/chrome imports in scheduler and content overlay modules, while surfacing structured /v1/health degraded/disconnected states ready for Phase 5 fallback B."
+    },
+    {
+      "kind": "scenario",
+      "id": "windowed-fast-start",
+      "impact": "conforms",
+      "reason": "Schedules only the active window and short look-ahead horizon clipped to VOD duration with maxConcurrent=1, splits health (5s) and window (90s) timeouts for cold GPU starts, and serves seek-backs from bounded LRU memory cache and local service disk cache without full VOD downloads."
+    }
+  ],
+  "attestations": [
+    {
+      "kind": "adr",
+      "id": "0001",
+      "evidence": "Verified by extension/tests/scheduler.test.ts and extension/tests/overlay.test.ts: LookAheadWindowScheduler and OverlaySession run strictly over in-memory SubtitleProvider fakes, and static source assertions confirm scheduler.ts and overlay.ts contain zero 127.0.0.1, fetch, or chrome.storage references.",
+      "recorded_at": "2026-12-11T21:15:54.920Z"
+    },
+    {
+      "kind": "adr",
+      "id": "0002",
+      "evidence": "Verified by extension/tests/scheduler.test.ts, extension/tests/overlay.test.ts, and service/tests/test_window_provider.py: active window is prioritized first with maxConcurrent=1, look-ahead windows prefetch sequentially clipped to VOD duration, obsolete in-flight requests abort immediately on seek, and seek-backs reuse memory/disk caches.",
+      "recorded_at": "2026-12-11T21:15:55.022Z"
+    },
+    {
+      "kind": "adr",
+      "id": "0004",
+      "evidence": "Verified by extension/tests/local-provider.test.ts, service/tests/test_api_v1.py, and service/tests/test_systemd_unit.py: HTTP requests run only in background with tab-isolated request cancellation, content scripts never call 127.0.0.1 or fetch, popup rejects non-loopback URLs inline, and systemd --user unit binds strictly to 127.0.0.1.",
+      "recorded_at": "2026-12-11T21:15:55.123Z"
+    },
+    {
+      "kind": "adr",
+      "id": "0005",
+      "evidence": "Verified by extension/tests/core.test.ts, extension/tests/scheduler.test.ts, and service/tests/test_subtitle_cache.py: preferences stay exclusively in chrome.storage.local (schemaVersion=1, TRUSTED_CONTEXTS), scheduler session cache is ephemeral bounded LRU in memory, and service disk cache + ephemeral audio cleanup tests pass.",
+      "recorded_at": "2026-12-11T21:15:55.222Z"
+    },
+    {
+      "kind": "scenario",
+      "id": "graceful-degradation",
+      "evidence": "Verified by extension/tests/scheduler.test.ts, extension/tests/local-provider.test.ts, and extension/tests/overlay.test.ts plus live loopback /v1/health smoke test: transient errors back off 2s-15s, non-retryable errors halt retries, aborts never pollute diagnostics, degraded health renders capabilities and recovery hints, and overlay stays empty without disrupting playback.",
+      "recorded_at": "2026-12-11T21:15:55.323Z"
+    },
+    {
+      "kind": "scenario",
+      "id": "language-filter-sync",
+      "evidence": "Automated unit and overlay sync tests pass across extension/tests/scheduler.test.ts, extension/tests/overlay.test.ts, and service/tests/test_pipeline_filtering_dedup.py (seek prioritization, fullscreen re-parenting, multilingual filtering); interactive browser manual verification procedure on a real multilingual Twitch VOD is documented in docs/mvp-verification.md (requires interactive Brave/Chrome session).",
+      "recorded_at": "2026-12-11T21:15:55.422Z"
+    },
+    {
+      "kind": "scenario",
+      "id": "provider-swappability",
+      "evidence": "Verified by extension/tests/scheduler.test.ts and extension/tests/overlay.test.ts: both LookAheadWindowScheduler and OverlaySession operate exclusively against ControlledFakeProvider/FakeSubtitleProvider test doubles with module boundary assertions prohibiting HTTP/Chrome coupling.",
+      "recorded_at": "2026-12-11T21:15:55.522Z"
+    },
+    {
+      "kind": "scenario",
+      "id": "windowed-fast-start",
+      "evidence": "Verified by extension/tests/core.test.ts, extension/tests/scheduler.test.ts, and service/tests/test_audio_extractor.py: bounded look-ahead windows are clipped to VOD duration, dispatched sequentially with maxConcurrent=1, and reused on seek-back from LRU memory and disk caches.",
+      "recorded_at": "2026-12-11T21:15:55.623Z"
+    }
+  ],
+  "obligations": [
+    {
+      "id": "checks-pass",
+      "signal": "always",
+      "status": "satisfied",
+      "evidence": [
+        "ev-2"
+      ]
+    },
+    {
+      "id": "living-doc",
+      "signal": "multi-unit-or-decision",
+      "status": "satisfied",
+      "evidence": [
+        "ev-5"
+      ]
+    },
+    {
+      "id": "migration-compat-and-test",
+      "signal": "persistent-data",
+      "status": "satisfied",
+      "evidence": [
+        "ev-1"
+      ]
+    },
+    {
+      "id": "trust-review",
+      "signal": "security-boundary",
+      "status": "satisfied",
+      "evidence": [
+        "ev-4"
+      ]
+    },
+    {
+      "id": "adr-impact-declaration",
+      "signal": "adr-or-quality-attribute",
+      "status": "satisfied",
+      "evidence": [
+        "ev-3"
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "id": "open-facts",
+      "status": "resolved",
+      "opened_turn": 12,
+      "recommendations": [
+        {
+          "question": "What defaults and limits should apply to lookAheadWindows, scheduler concurrency, seek scrub debounce, separate health vs window HTTP timeouts, popup window-duration options, and the systemd --user unit ExecStart/restart configuration?",
+          "answer": "Use lookAheadWindows default 2 (validated integer 0..4), scheduler maxConcurrent=1 so active windows never compete with look-ahead on the local GPU lock, seekDebounceMs=200 during rapid seeking (with immediate dispatch on seeked and 0ms render on cache hits), split LocalServiceProvider timeouts (healthTimeoutMs=5000, windowTimeoutMs=90000, retaining timeoutMs as override for both), popup window-duration choices 15/30/45/60s (default 30s), and a hardened systemd --user unit template (ExecStart=%h/.local/bin/vod-sub-service, Environment=VST_HOST=127.0.0.1, Environment=VST_PORT=8765, Environment=PYTHONUNBUFFERED=1, EnvironmentFile=-%h/.config/vod-sub-translator/service.env, Restart=on-failure, RestartSec=3, TimeoutStopSec=15, NoNewPrivileges=true, PrivateTmp=true, UMask=0077, WantedBy=default.target) plus service.env.example."
+        },
+        {
+          "question": "How should the look-ahead scheduler deduplicate and prioritize active vs look-ahead windows, preserve an in-flight next window on natural playback transition, bound its in-memory LRU cache, clip look-ahead windows against known VOD duration, and isolate window cancellation per tab?",
+          "answer": "Plan aligned windows [active, +1..+lookAheadWindows] via getLookAheadWindows clipping any window with windowStartSec >= durationSec when durationSec is finite and > 0; deduplicate by buildWindowCacheKey and dispatch with maxConcurrent=1 strictly prioritizing the active window; keep an already in-flight window running when natural playback advances into it, immediately abort obsolete in-flight fetches and drop stale queued windows on seek or config change; bound the scheduler in-memory session cache with LRU eviction (maxCachedWindows=120); and isolate end-to-end cancellation per tab in the background service worker by tracking requestId with sender.tab.id, verifying ownership on CANCEL_WINDOW, and aborting tab requests on CANCEL_TAB_WINDOWS or config port disconnect."
+        },
+        {
+          "question": "How should lookAheadWindows be stored in chrome.storage.local (schemaVersion 1) with backward compatibility for existing stored preferences, and how should loopback serviceUrl and optional authToken edits be validated and saved without leaking secrets to Twitch tabs?",
+          "answer": "Keep chrome.storage.local preferences on schemaVersion: 1 by adding lookAheadWindows (integer 0..4, default 2) with full backward compatibility for existing partial v1 records (defaulting missing lookAheadWindows to 2 without resetting preferences, while resetting invalid values with CORRUPTED_PREFERENCES_NOTICE); include lookAheadWindows in PublicPlaybackPreferences while continuing to strip serviceUrl and authToken and keeping TRUSTED_CONTEXTS storage isolation and extension-page-only GET_PREFERENCES/SAVE_PREFERENCES/GET_DIAGNOSTICS; validate serviceUrl strictly as http://127.0.0.1[:port] and authToken (<=256 chars, trimmed) on explicit connection save with inline errors and without overwriting valid stored preferences."
+        },
+        {
+          "question": "Which controls, language selector options with built-in OPUS-MT pair hints, capability indicators, diagnostic labels, and documentation language should the popup UI, README.md, and docs/mvp-verification.md use?",
+          "answer": "Keep all popup UI copy, diagnostics, README.md, and docs/mvp-verification.md in English (en, matching delivery.language). Popup includes enable toggle, source/target language selects (en, es, fr, de, it, pt, ja, ko) with a Swap languages button and a non-blocking hint when the pair is outside the 12 built-in OPUS-MT defaults, source-language-only toggle, and a collapsible Playback & connection section (window size 15/30/45/60s, look-ahead buffer 0-4, loopback service URL, optional auth token, Save connection button). Status card shows Connected/Degraded/Disconnected/Error badge, compute device, API version/mode, capability indicators (Audio_Only, Lang filter, Disk cache), and structured last error (code, timestamp, recovery hint, Check service, Clear). README.md documents CLI and systemd --user setup, extension build/load, and security env vars; docs/mvp-verification.md documents the step-by-step real multilingual Twitch VOD verification checklist."
+        },
+        {
+          "question": "What keyboard, ARIA live/validation, focus, contrast, and non-blocking overlay accessibility rules should the expanded popup controls, collapsible connection settings, and diagnostics follow?",
+          "answer": "Follow WCAG 2.2 AA: explicit labels/aria-labels on every control, semantic details/summary for collapsible Playback & connection settings, visible 2px focus-visible rings, keyboard-accessible swap/save/check/clear buttons, status badges combining color dot and text label, role=status + aria-live=polite for notices/save feedback/diagnostics, and aria-invalid=true + aria-describedby + role=alert for inline URL/input validation errors; keep the Twitch overlay role=region, aria-label='Translated subtitles', aria-live=polite, aria-atomic=true, high-contrast semi-opaque styling, and pointer-events: none in normal and fullscreen modes."
+        },
+        {
+          "question": "How should the scheduler classify transient vs non-retryable errors and apply backoff, keep user-initiated seek aborts out of diagnostics.lastError, map degraded health status, and present actionable error recovery hints and clear/retry controls in the popup without disrupting Twitch playback?",
+          "answer": "Treat aborted as normal cancellation (never recording it in diagnostics.lastError, triggering onError, or incurring backoff). Classify per-VOD/config errors (vod_not_found, vod_unavailable, unsupported_language_pair, invalid_vod_id, invalid_language, unauthorized_client, unauthorized_token, forbidden_origin, forbidden_host, incompatible_api_version) as non-retryable for the current (vodId, config) until config/VOD changes or manual retry. Classify transient errors (service_unreachable, timeout, audio_extraction_timeout, audio_extraction_failed, extractor_unavailable, pipeline_unavailable, pipeline_execution_failed, internal_error, runtime_error, http_5xx) with bounded exponential backoff (2000ms initial, 2x multiplier, 15000ms max) resetting on seek to another window, preference change, or successful fetch. Map /v1/health status=degraded to ProviderHealth.status='degraded' (ok: false) naming missing capabilities, clear stale connection errors when GET_HEALTH returns ok=true, provide actionable recovery hints and a Clear button (CLEAR_LAST_ERROR) in the popup, and keep Twitch playback unaffected with an empty overlay on errors."
+        }
+      ],
+      "answer": "What defaults and limits should apply to lookAheadWindows, scheduler concurrency, seek scrub debounce, separate health vs window HTTP timeouts, popup window-duration options, and the systemd --user unit ExecStart/restart configuration? → Use lookAheadWindows default 2 (validated integer 0..4), scheduler maxConcurrent=1 so active windows never compete with look-ahead on the local GPU lock, seekDebounceMs=200 during rapid seeking (with immediate dispatch on seeked and 0ms render on cache hits), split LocalServiceProvider timeouts (healthTimeoutMs=5000, windowTimeoutMs=90000, retaining timeoutMs as override for both), popup window-duration choices 15/30/45/60s (default 30s), and a hardened systemd --user unit template (ExecStart=%h/.local/bin/vod-sub-service, Environment=VST_HOST=127.0.0.1, Environment=VST_PORT=8765, Environment=PYTHONUNBUFFERED=1, EnvironmentFile=-%h/.config/vod-sub-translator/service.env, Restart=on-failure, RestartSec=3, TimeoutStopSec=15, NoNewPrivileges=true, PrivateTmp=true, UMask=0077, WantedBy=default.target) plus service.env.example.\nHow should the look-ahead scheduler deduplicate and prioritize active vs look-ahead windows, preserve an in-flight next window on natural playback transition, bound its in-memory LRU cache, clip look-ahead windows against known VOD duration, and isolate window cancellation per tab? → Plan aligned windows [active, +1..+lookAheadWindows] via getLookAheadWindows clipping any window with windowStartSec >= durationSec when durationSec is finite and > 0; deduplicate by buildWindowCacheKey and dispatch with maxConcurrent=1 strictly prioritizing the active window; keep an already in-flight window running when natural playback advances into it, immediately abort obsolete in-flight fetches and drop stale queued windows on seek or config change; bound the scheduler in-memory session cache with LRU eviction (maxCachedWindows=120); and isolate end-to-end cancellation per tab in the background service worker by tracking requestId with sender.tab.id, verifying ownership on CANCEL_WINDOW, and aborting tab requests on CANCEL_TAB_WINDOWS or config port disconnect.\nHow should lookAheadWindows be stored in chrome.storage.local (schemaVersion 1) with backward compatibility for existing stored preferences, and how should loopback serviceUrl and optional authToken edits be validated and saved without leaking secrets to Twitch tabs? → Keep chrome.storage.local preferences on schemaVersion: 1 by adding lookAheadWindows (integer 0..4, default 2) with full backward compatibility for existing partial v1 records (defaulting missing lookAheadWindows to 2 without resetting preferences, while resetting invalid values with CORRUPTED_PREFERENCES_NOTICE); include lookAheadWindows in PublicPlaybackPreferences while continuing to strip serviceUrl and authToken and keeping TRUSTED_CONTEXTS storage isolation and extension-page-only GET_PREFERENCES/SAVE_PREFERENCES/GET_DIAGNOSTICS; validate serviceUrl strictly as http://127.0.0.1[:port] and authToken (<=256 chars, trimmed) on explicit connection save with inline errors and without overwriting valid stored preferences.\nWhich controls, language selector options with built-in OPUS-MT pair hints, capability indicators, diagnostic labels, and documentation language should the popup UI, README.md, and docs/mvp-verification.md use? → Keep all popup UI copy, diagnostics, README.md, and docs/mvp-verification.md in English (en, matching delivery.language). Popup includes enable toggle, source/target language selects (en, es, fr, de, it, pt, ja, ko) with a Swap languages button and a non-blocking hint when the pair is outside the 12 built-in OPUS-MT defaults, source-language-only toggle, and a collapsible Playback & connection section (window size 15/30/45/60s, look-ahead buffer 0-4, loopback service URL, optional auth token, Save connection button). Status card shows Connected/Degraded/Disconnected/Error badge, compute device, API version/mode, capability indicators (Audio_Only, Lang filter, Disk cache), and structured last error (code, timestamp, recovery hint, Check service, Clear). README.md documents CLI and systemd --user setup, extension build/load, and security env vars; docs/mvp-verification.md documents the step-by-step real multilingual Twitch VOD verification checklist.\nWhat keyboard, ARIA live/validation, focus, contrast, and non-blocking overlay accessibility rules should the expanded popup controls, collapsible connection settings, and diagnostics follow? → Follow WCAG 2.2 AA: explicit labels/aria-labels on every control, semantic details/summary for collapsible Playback & connection settings, visible 2px focus-visible rings, keyboard-accessible swap/save/check/clear buttons, status badges combining color dot and text label, role=status + aria-live=polite for notices/save feedback/diagnostics, and aria-invalid=true + aria-describedby + role=alert for inline URL/input validation errors; keep the Twitch overlay role=region, aria-label='Translated subtitles', aria-live=polite, aria-atomic=true, high-contrast semi-opaque styling, and pointer-events: none in normal and fullscreen modes.\nHow should the scheduler classify transient vs non-retryable errors and apply backoff, keep user-initiated seek aborts out of diagnostics.lastError, map degraded health status, and present actionable error recovery hints and clear/retry controls in the popup without disrupting Twitch playback? → Treat aborted as normal cancellation (never recording it in diagnostics.lastError, triggering onError, or incurring backoff). Classify per-VOD/config errors (vod_not_found, vod_unavailable, unsupported_language_pair, invalid_vod_id, invalid_language, unauthorized_client, unauthorized_token, forbidden_origin, forbidden_host, incompatible_api_version) as non-retryable for the current (vodId, config) until config/VOD changes or manual retry. Classify transient errors (service_unreachable, timeout, audio_extraction_timeout, audio_extraction_failed, extractor_unavailable, pipeline_unavailable, pipeline_execution_failed, internal_error, runtime_error, http_5xx) with bounded exponential backoff (2000ms initial, 2x multiplier, 15000ms max) resetting on seek to another window, preference change, or successful fetch. Map /v1/health status=degraded to ProviderHealth.status='degraded' (ok: false) naming missing capabilities, clear stale connection errors when GET_HEALTH returns ok=true, provide actionable recovery hints and a Clear button (CLEAR_LAST_ERROR) in the popup, and keep Twitch playback unaffected with an empty overlay on errors.",
+      "source": "delegated",
+      "run": "auto-20261211-202809",
+      "resolved_at": "2026-12-11T21:05:51.958Z",
+      "resolved_turn": 13
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev-1",
+      "kind": "migration-test",
+      "obligation": "migration-compat-and-test",
+      "recorded_at": "2026-12-11T21:15:34.294Z",
+      "detail": {
+        "run": "run-1",
+        "tree": "sha256:b89df1f7a874c2a3d8c5bb41ba5347ac3a91d985363de9ff0c961a8e90fef9fb",
+        "plan": "Additive backward-compatible field lookAheadWindows (integer 0..4, default 2) on schemaVersion=1 chrome.storage.local preferences: pre-Phase-4 records missing lookAheadWindows transparently default to 2 without resetting preferences; invalid or out-of-range values reset safely to defaults with CORRUPTED_PREFERENCES_NOTICE; rollback requires no schema migration because schemaVersion remains 1 and older code ignores extra fields."
+      }
+    },
+    {
+      "id": "ev-2",
+      "kind": "check-run",
+      "obligation": "checks-pass",
+      "recorded_at": "2026-12-11T21:16:07.093Z",
+      "detail": {
+        "tree": "sha256:12076efa265090885988ab3f0bf94c69177e14100119ad069792a8f3068eccba",
+        "runs": [
+          "run-2",
+          "run-3",
+          "run-4"
+        ]
+      }
+    },
+    {
+      "id": "ev-3",
+      "kind": "adr-impact-declaration",
+      "obligation": "adr-impact-declaration",
+      "recorded_at": "2026-12-11T21:16:07.093Z",
+      "detail": {
+        "refs": [
+          "adr:0001 conforms",
+          "adr:0002 conforms",
+          "adr:0004 conforms",
+          "adr:0005 conforms",
+          "scenario:graceful-degradation conforms",
+          "scenario:language-filter-sync conforms",
+          "scenario:provider-swappability conforms",
+          "scenario:windowed-fast-start conforms"
+        ],
+        "records": []
+      }
+    },
+    {
+      "id": "ev-4",
+      "kind": "frozen-review",
+      "obligation": "trust-review",
+      "recorded_at": "2026-12-11T21:19:03.920Z",
+      "detail": {
+        "lineage_id": "sha256:933df3c0d991885bbd3a25445dfe7f1ca51968ea099e41967087333f4c08e023",
+        "candidate_id": "sha256:f9bf7b45ed61bc228c23f71318f463f5f0d40ce08adc463ee980f13fd82979e3",
+        "candidate_tree": "553532685204b122c8dad30dc2a70e0c4770c086",
+        "findings_digest": "sha256:4d59fd4aa8eefff6dbf7cd085cc100ee928217573658f8bbc301aa4a3f1adc0f",
+        "attestation": "relayed"
+      }
+    },
+    {
+      "id": "ev-5",
+      "kind": "living-doc-current",
+      "obligation": "living-doc",
+      "recorded_at": "2026-12-11T21:19:18.575Z"
+    }
+  ],
+  "base": "041a75ed2f4281d4084831ea401ad9367b5f3bfc",
+  "runs": [
+    {
+      "id": "run-1",
+      "purpose": "migration-test",
+      "command": "pnpm --dir extension test tests/core.test.ts",
+      "exit_code": 0,
+      "output_sha256": "sha256:2d5d24bf1656207a13e532dbca4c30ec59a54345192889cc3af41c0601d0c732",
+      "tree": "sha256:b89df1f7a874c2a3d8c5bb41ba5347ac3a91d985363de9ff0c961a8e90fef9fb",
+      "recorded_at": "2026-12-11T21:15:34.294Z"
+    },
+    {
+      "id": "run-2",
+      "purpose": "checks",
+      "name": "test",
+      "command": "pnpm --dir extension test && uv run --project service pytest",
+      "exit_code": 0,
+      "output_sha256": "sha256:e008b7663f4061507e9f37f74604e2a17143f9e300766e546d748d8cf57522cb",
+      "tree": "sha256:12076efa265090885988ab3f0bf94c69177e14100119ad069792a8f3068eccba",
+      "recorded_at": "2026-12-11T21:16:07.093Z"
+    },
+    {
+      "id": "run-3",
+      "purpose": "checks",
+      "name": "lint",
+      "command": "pnpm --dir extension lint && uv run --project service ruff check .",
+      "exit_code": 0,
+      "output_sha256": "sha256:7fbbec9850287cb67c52e9504ba31c022e3b12ae010ed76d4c838bfba797555e",
+      "tree": "sha256:12076efa265090885988ab3f0bf94c69177e14100119ad069792a8f3068eccba",
+      "recorded_at": "2026-12-11T21:16:07.093Z"
+    },
+    {
+      "id": "run-4",
+      "purpose": "checks",
+      "name": "typecheck",
+      "command": "pnpm --dir extension typecheck",
+      "exit_code": 0,
+      "output_sha256": "sha256:8366207267355d3e3d5bf3bf6e8c94c5f93f6078c34f08973fa2b38cdda6cc92",
+      "tree": "sha256:12076efa265090885988ab3f0bf94c69177e14100119ad069792a8f3068eccba",
+      "recorded_at": "2026-12-11T21:16:07.093Z"
+    }
+  ],
+  "reviews": [
+    {
+      "schema_version": 2,
+      "lineage_id": "sha256:933df3c0d991885bbd3a25445dfe7f1ca51968ea099e41967087333f4c08e023",
+      "generation": 1,
+      "predecessor_lineage_id": null,
+      "migration": null,
+      "recovery": null,
+      "revision": 3,
+      "status": "approved",
+      "genesis": {
+        "candidate": {
+          "projection": "idd-tree-diff/v1",
+          "base_tree": "cc83cc824b47342d5fc978910e89dd4a4af9aaf2",
+          "candidate_tree": "553532685204b122c8dad30dc2a70e0c4770c086",
+          "paths": [
+            "README.md",
+            "deploy/systemd/service.env.example",
+            "deploy/systemd/vod-sub-service.service",
+            "docs/mvp-verification.md",
+            "extension/src/background/index.ts",
+            "extension/src/background/local-provider.ts",
+            "extension/src/content/index.ts",
+            "extension/src/content/overlay.ts",
+            "extension/src/core/preferences.ts",
+            "extension/src/core/scheduler.ts",
+            "extension/src/core/types.ts",
+            "extension/src/core/windowing.ts",
+            "extension/src/popup/index.html",
+            "extension/src/popup/index.ts",
+            "extension/src/popup/styles.css",
+            "extension/tests/core.test.ts",
+            "extension/tests/local-provider.test.ts",
+            "extension/tests/overlay.test.ts",
+            "extension/tests/scheduler.test.ts",
+            "service/tests/test_systemd_unit.py"
+          ],
+          "diff_hash": "sha256:136369ea3cbe640256aa2306c11c46716226c6bc54e118d8efd332ecf53c8484",
+          "paths_digest": "sha256:81ff7c5bcc2303aa20afce337075130171f794751b38678d027804e59468e6ac",
+          "authored_lines": 2840,
+          "original_changed_lines": 3083
+        },
+        "candidate_id": "sha256:f9bf7b45ed61bc228c23f71318f463f5f0d40ce08adc463ee980f13fd82979e3",
+        "paths": [
+          "README.md",
+          "deploy/systemd/service.env.example",
+          "deploy/systemd/vod-sub-service.service",
+          "docs/mvp-verification.md",
+          "extension/src/background/index.ts",
+          "extension/src/background/local-provider.ts",
+          "extension/src/content/index.ts",
+          "extension/src/content/overlay.ts",
+          "extension/src/core/preferences.ts",
+          "extension/src/core/scheduler.ts",
+          "extension/src/core/types.ts",
+          "extension/src/core/windowing.ts",
+          "extension/src/popup/index.html",
+          "extension/src/popup/index.ts",
+          "extension/src/popup/styles.css",
+          "extension/tests/core.test.ts",
+          "extension/tests/local-provider.test.ts",
+          "extension/tests/overlay.test.ts",
+          "extension/tests/scheduler.test.ts",
+          "service/tests/test_systemd_unit.py"
+        ],
+        "classification": "high-risk",
+        "selected_domains": [
+          "trust"
+        ],
+        "evidence_fingerprint": "553532685204b122c8dad30dc2a70e0c4770c086",
+        "original_changed_lines": 3083,
+        "authored_lines": 2840
+      },
+      "current_candidate_id": "sha256:f9bf7b45ed61bc228c23f71318f463f5f0d40ce08adc463ee980f13fd82979e3",
+      "current_candidate": {
+        "projection": "idd-tree-diff/v1",
+        "base_tree": "cc83cc824b47342d5fc978910e89dd4a4af9aaf2",
+        "candidate_tree": "553532685204b122c8dad30dc2a70e0c4770c086",
+        "paths": [
+          "README.md",
+          "deploy/systemd/service.env.example",
+          "deploy/systemd/vod-sub-service.service",
+          "docs/mvp-verification.md",
+          "extension/src/background/index.ts",
+          "extension/src/background/local-provider.ts",
+          "extension/src/content/index.ts",
+          "extension/src/content/overlay.ts",
+          "extension/src/core/preferences.ts",
+          "extension/src/core/scheduler.ts",
+          "extension/src/core/types.ts",
+          "extension/src/core/windowing.ts",
+          "extension/src/popup/index.html",
+          "extension/src/popup/index.ts",
+          "extension/src/popup/styles.css",
+          "extension/tests/core.test.ts",
+          "extension/tests/local-provider.test.ts",
+          "extension/tests/overlay.test.ts",
+          "extension/tests/scheduler.test.ts",
+          "service/tests/test_systemd_unit.py"
+        ],
+        "diff_hash": "sha256:136369ea3cbe640256aa2306c11c46716226c6bc54e118d8efd332ecf53c8484",
+        "paths_digest": "sha256:81ff7c5bcc2303aa20afce337075130171f794751b38678d027804e59468e6ac",
+        "authored_lines": 2840,
+        "original_changed_lines": 3083
+      },
+      "lenses": {
+        "trust": {
+          "selected": true,
+          "status": "completed",
+          "request_id": "4-look-ahead-scheduler-mvp:lens-start:1:0",
+          "result_digest": "sha256:0fa38eeaca8882e0d194fd5ba5d8378917d98e795204f8f7a9dfdb78f111f3cc",
+          "result": {
+            "findings": []
+          },
+          "operation": null,
+          "result_request_id": "4-look-ahead-scheduler-mvp:lens-result:1:1"
+        },
+        "runtime": {
+          "selected": false,
+          "status": "skipped",
+          "request_id": null,
+          "result_digest": null,
+          "result": null,
+          "operation": null
+        },
+        "evolution": {
+          "selected": false,
+          "status": "skipped",
+          "request_id": null,
+          "result_digest": null,
+          "result": null,
+          "operation": null
+        },
+        "efficiency": {
+          "selected": false,
+          "status": "skipped",
+          "request_id": null,
+          "result_digest": null,
+          "result": null,
+          "operation": null
+        }
+      },
+      "findings": [],
+      "findings_digest": "sha256:4d59fd4aa8eefff6dbf7cd085cc100ee928217573658f8bbc301aa4a3f1adc0f",
+      "correction_budget": {
+        "limit_lines": 200,
+        "used_lines": 0,
+        "failed_attempts": 0,
+        "max_failed_attempts": 3
+      },
+      "correction_history": [],
+      "validation_history": [],
+      "follow_ups": [],
+      "pending_operation": null,
+      "pending_correction": null,
+      "terminal_reason": "no-unresolved-blocking-findings"
+    }
+  ],
+  "closed_at": "2026-12-11T21:19:18.575Z"
+}

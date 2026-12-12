@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "VOD Sub Translator",
+  "version": "0.1.0",
+  "description": "Synchronized selective-language translated subtitles for public Twitch VODs using a local companion service.",
+  "permissions": ["storage"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "VOD Sub Translator",
+    "default_popup": "src/popup/index.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.twitch.tv/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

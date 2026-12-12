@@ -1,6 +1,6 @@
 # 0003. Canalización en dos etapas: transcripción multilingüe, filtrado por idioma y traducción
 
-- Status: accepted
+- Status: accepted, amended by [0006](0006-optional-pre-transcription-audio-separation.md)
 - Date: 2026-12-11
 
 ## Context and drivers
