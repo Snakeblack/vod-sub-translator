@@ -1,0 +1,251 @@
+{
+  "schema": "idd-state/v1",
+  "change": "audio-separation",
+  "mode": "idd",
+  "status": "closed",
+  "intent": {
+    "request": "ahora haz la B Y la C (B: limpieza de música/ruido con Demucs vocals; C: separación de voces solapadas MossFormer2/SepFormer, requiere reabrir ADR 0003) — respuesta a las preguntas: todas las recomendadas",
+    "requested_at": "2026-12-12T17:41:50.909Z",
+    "kind": "feature",
+    "summary": "Optional pre-transcription audio separation: Demucs htdemucs vocal isolation (B) and MossFormer2 two-speaker separation (C), selected by VST_SEPARATION, with ADR 0003 amended",
+    "acceptance": "With VST_SEPARATION=vocals the window audio is reduced to Demucs vocals before VAD/Whisper; with speakers it is split into two MossFormer2 tracks each transcribed and merged through the hybrid language filter and existing cue dedup; vocals+speakers chains both; off (default) behaves exactly as before; a separation failure falls back to the original audio with one warning; pipeline_id changes per mode; ADR 0003 records the amendment"
+  },
+  "facts": {
+    "coverage": [
+      {
+        "category": "inputs",
+        "question": "activation via VST_SEPARATION=off|vocals|speakers|vocals+speakers, default off, deps in optional extra 'separation'?"
+      },
+      {
+        "category": "uniqueness",
+        "question": "C merge rule: transcribe each speaker track, merge segments, pass through the hybrid language filter, and drop cross-track duplicates with the existing time+similarity cue dedup?"
+      },
+      {
+        "category": "persistence",
+        "question": "models Demucs htdemucs (MIT) and MossFormer2_SS_16K via ClearerVoice (Apache-2.0), weights cached locally; is that the chosen pair?"
+      },
+      {
+        "category": "copy",
+        "cite": {
+          "kind": "path",
+          "path": "deploy/systemd/service.env.example",
+          "line": 19
+        }
+      },
+      {
+        "category": "url-state",
+        "cite": {
+          "kind": "path",
+          "path": "service/src/vod_sub_service/pipeline/transcriber.py",
+          "line": 430
+        }
+      },
+      {
+        "category": "accessibility",
+        "cite": {
+          "kind": "path",
+          "path": "service/src/vod_sub_service/pipeline/config.py",
+          "line": 16
+        }
+      },
+      {
+        "category": "errors",
+        "question": "on separation failure (extra missing, CUDA OOM, model load) process the original audio and log one warning instead of failing the window?"
+      }
+    ]
+  },
+  "plan": {
+    "paths": [
+      "deploy/systemd/service.env.example",
+      "docs/architecture/decisions/0003-multilingual-transcribe-then-filter-and-translate.md",
+      "docs/architecture/decisions/0006-optional-pre-transcription-audio-separation.md",
+      "docs/architecture/technical-baseline.md",
+      "service/pyproject.toml",
+      "service/src/vod_sub_service/pipeline/config.py",
+      "service/src/vod_sub_service/pipeline/separation.py",
+      "service/src/vod_sub_service/pipeline/transcriber.py",
+      "service/tests/test_pipeline_separation.py",
+      "service/uv.lock"
+    ],
+    "work_units": 1,
+    "decision": true,
+    "operations": [],
+    "decisions": [
+      "Limit uv resolution to Linux (tool.uv.environments) because demucs pins torch<2.3 on Intel macOS, which conflicts with hf-translator; the service is Linux-only",
+      "VST_SEPARATION=off stays out of the pipeline_id fingerprint so caches from the previous release survive",
+      "MossFormer2 checkpoints are pinned under the service model cache dir instead of ClearerVoice's CWD-relative default"
+    ]
+  },
+  "signals": [
+    {
+      "id": "always",
+      "reason": "every change with a resolved intent",
+      "source": "declaration",
+      "recorded_turn": 23
+    },
+    {
+      "id": "multi-unit-or-decision",
+      "reason": "declared a non-obvious decision",
+      "source": "declaration",
+      "recorded_turn": 23
+    },
+    {
+      "id": "adr-or-quality-attribute",
+      "reason": "declared ADR 0003 and quality scenario language-filter-sync, windowed-fast-start",
+      "source": "declaration",
+      "recorded_turn": 23
+    }
+  ],
+  "impacts": [
+    {
+      "kind": "adr",
+      "id": "0003",
+      "impact": "amends",
+      "reason": "Adds an optional, default-off audio separation stage (Demucs vocals and/or MossFormer2 two-speaker) before multilingual transcription; transcribe-then-filter-then-translate stays unchanged, as the ADR review trigger anticipated",
+      "record": "docs/architecture/decisions/0006-optional-pre-transcription-audio-separation.md"
+    },
+    {
+      "kind": "scenario",
+      "id": "language-filter-sync",
+      "impact": "conforms",
+      "reason": "Separation only feeds cleaner/split audio to the same per-segment language filter; source-only output keeps its timestamps"
+    },
+    {
+      "kind": "scenario",
+      "id": "windowed-fast-start",
+      "impact": "conforms",
+      "reason": "Separation is off by default; when on it adds ~0.5 s (vocals) to ~2.3 s (speakers) per 34 s window on an RTX 4080, measured, within the look-ahead budget"
+    }
+  ],
+  "attestations": [
+    {
+      "kind": "scenario",
+      "id": "windowed-fast-start",
+      "evidence": "Extraction code untouched; full pytest suite (174) incl. bounded-extraction and cache tests passes; measured warm separation cost on RTX 4080 per 34 s window: vocals 0.39 s, speakers 2.18 s, vocals+speakers 2.56 s (separation off by default)",
+      "recorded_at": "2026-12-12T17:44:51.858Z"
+    }
+  ],
+  "obligations": [
+    {
+      "id": "checks-pass",
+      "signal": "always",
+      "status": "satisfied",
+      "evidence": [
+        "ev-1"
+      ]
+    },
+    {
+      "id": "living-doc",
+      "signal": "multi-unit-or-decision",
+      "status": "satisfied",
+      "evidence": [
+        "ev-3"
+      ]
+    },
+    {
+      "id": "adr-impact-declaration",
+      "signal": "adr-or-quality-attribute",
+      "status": "satisfied",
+      "evidence": [
+        "ev-2"
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "id": "open-facts",
+      "status": "resolved",
+      "opened_turn": 23,
+      "answer": "todas las recomendadas (answer to: commit A first; approve ADR 0003 amendment; VST_SEPARATION off|vocals|speakers|vocals+speakers default off in optional extra; Demucs htdemucs + MossFormer2_SS_16K pending license check; per-track transcription merged via hybrid filter and existing dedup; fallback to original audio with warning; ~3-7 s/window accepted)",
+      "source": "user-unverified",
+      "resolved_at": "2026-12-12T17:41:54.240Z",
+      "resolved_turn": 23,
+      "declared_source": "user",
+      "unverified_reason": "no turn ended between the gate's opening and the answer"
+    },
+    {
+      "id": "adr-amend-or-contradict",
+      "status": "resolved",
+      "reason": "ADR 0003 amends: Adds an optional, default-off audio separation stage (Demucs vocals and/or MossFormer2 two-speaker) before multilingual transcription; transcribe-then-filter-then-translate stays unchanged, as the ADR review trigger anticipated",
+      "opened_turn": 23,
+      "answer": "todas las recomendadas — includes question 2: approve amending ADR 0003 with an optional, default-off separation stage before transcription",
+      "source": "user-unverified",
+      "resolved_at": "2026-12-12T17:42:03.813Z",
+      "resolved_turn": 23,
+      "declared_source": "user",
+      "unverified_reason": "no turn ended between the gate's opening and the answer"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev-1",
+      "kind": "check-run",
+      "obligation": "checks-pass",
+      "recorded_at": "2026-12-12T17:44:46.465Z",
+      "detail": {
+        "tree": "sha256:1a8f79daa91ef7219021829ed6e0ddabaf1c9fb0200295b658f6115eb27123b5",
+        "runs": [
+          "run-1",
+          "run-2",
+          "run-3"
+        ]
+      }
+    },
+    {
+      "id": "ev-2",
+      "kind": "adr-impact-declaration",
+      "obligation": "adr-impact-declaration",
+      "recorded_at": "2026-12-12T17:44:46.465Z",
+      "detail": {
+        "refs": [
+          "adr:0003 amends",
+          "scenario:language-filter-sync conforms",
+          "scenario:windowed-fast-start conforms"
+        ],
+        "records": [
+          "docs/architecture/decisions/0006-optional-pre-transcription-audio-separation.md"
+        ]
+      }
+    },
+    {
+      "id": "ev-3",
+      "kind": "living-doc-current",
+      "obligation": "living-doc",
+      "recorded_at": "2026-12-12T17:44:51.960Z"
+    }
+  ],
+  "base": "611fe56fbdea7e7a3b81cb9c78b7b240c5d23767",
+  "runs": [
+    {
+      "id": "run-1",
+      "purpose": "checks",
+      "name": "test",
+      "command": "pnpm --dir extension test && uv run --project service pytest",
+      "exit_code": 0,
+      "output_sha256": "sha256:a0125ab0ffe11bbf29237267bb4d3b2254e767eaa5d359a471c319aabe264d7e",
+      "tree": "sha256:1a8f79daa91ef7219021829ed6e0ddabaf1c9fb0200295b658f6115eb27123b5",
+      "recorded_at": "2026-12-12T17:44:46.465Z"
+    },
+    {
+      "id": "run-2",
+      "purpose": "checks",
+      "name": "lint",
+      "command": "pnpm --dir extension lint && uv run --project service ruff check .",
+      "exit_code": 0,
+      "output_sha256": "sha256:7fbbec9850287cb67c52e9504ba31c022e3b12ae010ed76d4c838bfba797555e",
+      "tree": "sha256:1a8f79daa91ef7219021829ed6e0ddabaf1c9fb0200295b658f6115eb27123b5",
+      "recorded_at": "2026-12-12T17:44:46.465Z"
+    },
+    {
+      "id": "run-3",
+      "purpose": "checks",
+      "name": "typecheck",
+      "command": "pnpm --dir extension typecheck",
+      "exit_code": 0,
+      "output_sha256": "sha256:8366207267355d3e3d5bf3bf6e8c94c5f93f6078c34f08973fa2b38cdda6cc92",
+      "tree": "sha256:1a8f79daa91ef7219021829ed6e0ddabaf1c9fb0200295b658f6115eb27123b5",
+      "recorded_at": "2026-12-12T17:44:46.465Z"
+    }
+  ],
+  "closed_at": "2026-12-12T17:44:51.960Z"
+}

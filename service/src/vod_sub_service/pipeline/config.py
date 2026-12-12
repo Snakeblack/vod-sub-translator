@@ -27,6 +27,10 @@ DEFAULT_SEGMENT_LANG_DETECT_MIN_SEC = 0.5
 DEFAULT_MIN_LANG_PROBABILITY = 0.60
 DEFAULT_MAX_NO_SPEECH_PROB = 0.85
 DEFAULT_TEXT_LANG_FILTER = True
+DEFAULT_SEPARATION_MODE = "off"
+ALLOWED_SEPARATION_MODES: frozenset[str] = frozenset(
+    {"off", "vocals", "speakers", "vocals+speakers"}
+)
 DEFAULT_TEXT_LANG_MIN_CONFIDENCE = 0.80
 DEFAULT_TEXT_LANG_MIN_WORDS = 3
 DEFAULT_TEXT_LANG_VETO_CONFIDENCE = 0.90
@@ -145,6 +149,13 @@ def parse_translation_models_json(raw: str) -> tuple[tuple[str, str], ...]:
     return tuple(sorted(merged.items()))
 
 
+def _parse_separation_mode_env() -> str:
+    raw = os.environ.get("VST_SEPARATION", DEFAULT_SEPARATION_MODE).strip().lower()
+    if raw not in ALLOWED_SEPARATION_MODES:
+        raise ValueError("VST_SEPARATION must be one of: off, vocals, speakers, vocals+speakers")
+    return raw
+
+
 def _parse_bool_env(name: str, default: bool) -> bool:
     raw = os.environ.get(name)
     if raw is None or not raw.strip():
@@ -201,6 +212,7 @@ class PipelineConfig:
     min_lang_probability: float = DEFAULT_MIN_LANG_PROBABILITY
     max_no_speech_prob: float = DEFAULT_MAX_NO_SPEECH_PROB
     text_lang_filter: bool = DEFAULT_TEXT_LANG_FILTER
+    separation_mode: str = DEFAULT_SEPARATION_MODE
     text_lang_min_confidence: float = DEFAULT_TEXT_LANG_MIN_CONFIDENCE
     text_lang_min_words: int = DEFAULT_TEXT_LANG_MIN_WORDS
     text_lang_veto_confidence: float = DEFAULT_TEXT_LANG_VETO_CONFIDENCE
@@ -235,6 +247,10 @@ class PipelineConfig:
             raise ValueError("vad_max_speech_sec must be between 1.0 and 60.0")
         if self.vad_speech_pad_ms < 0 or self.vad_speech_pad_ms > 1000:
             raise ValueError("vad_speech_pad_ms must be between 0 and 1000")
+        if self.separation_mode not in ALLOWED_SEPARATION_MODES:
+            raise ValueError(
+                "separation_mode must be one of: off, vocals, speakers, vocals+speakers"
+            )
         if not math.isfinite(self.vad_threshold) or not (0.05 <= self.vad_threshold <= 0.95):
             raise ValueError("vad_threshold must be between 0.05 and 0.95")
         for name in ("text_lang_min_confidence", "text_lang_veto_confidence"):
@@ -333,6 +349,9 @@ class PipelineConfig:
             "dedup_similarity_threshold": round(self.dedup_similarity_threshold, 4),
             "translation_models": list(self.translation_models),
         }
+        if self.separation_mode != DEFAULT_SEPARATION_MODE:
+            # Only non-default modes join the fingerprint, so "off" keeps existing cache ids.
+            fingerprint_payload["separation_mode"] = self.separation_mode
         canonical = json.dumps(fingerprint_payload, sort_keys=True, separators=(",", ":"))
         short_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
         return f"ml-v1-{short_hash}"
@@ -409,6 +428,7 @@ class PipelineConfig:
                 maximum=0.95,
             ),
             text_lang_filter=_parse_bool_env("VST_TEXT_LANG_FILTER", DEFAULT_TEXT_LANG_FILTER),
+            separation_mode=_parse_separation_mode_env(),
             text_lang_min_confidence=_parse_float_env(
                 "VST_TEXT_LANG_MIN_CONF",
                 DEFAULT_TEXT_LANG_MIN_CONFIDENCE,

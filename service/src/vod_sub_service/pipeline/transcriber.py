@@ -17,6 +17,7 @@ import numpy as np
 from vod_sub_service.audio.extractor import ExtractedAudioWindow
 from vod_sub_service.pipeline.config import PipelineConfig
 from vod_sub_service.pipeline.filtering import UNDETERMINED_LANG, normalize_language_code
+from vod_sub_service.pipeline.separation import AudioSeparator, build_audio_separator
 from vod_sub_service.pipeline.types import (
     ComputeDevice,
     DevicePreference,
@@ -232,6 +233,7 @@ class FasterWhisperTranscriber:
         vad_detector: VadDetector | None = None,
         cuda_probe: Callable[[], bool] | None = None,
         runtime_available_probe: Callable[[], bool] | None = None,
+        separator: AudioSeparator | None = None,
     ) -> None:
         self._config = config or PipelineConfig()
         self._model_factory = model_factory or _default_whisper_model_factory
@@ -242,6 +244,7 @@ class FasterWhisperTranscriber:
         self._lock = threading.Lock()
         self._model: _WhisperModelLike | None = None
         self._forced_cpu_fallback = False
+        self._separator = separator
 
     @property
     def config(self) -> PipelineConfig:
@@ -437,6 +440,41 @@ class FasterWhisperTranscriber:
 
         return results
 
+    def _get_separator(self) -> AudioSeparator:
+        if self._separator is None:
+            self._separator = build_audio_separator(
+                self._config.separation_mode,
+                device=self.device,
+                checkpoint_root=self._config.model_cache_dir,
+            )
+        return self._separator
+
+    def _transcribe_tracks(
+        self,
+        model: _WhisperModelLike,
+        tracks: Sequence[np.ndarray],
+        sample_rate_hz: int,
+        extract_start_sec: float,
+    ) -> list[TranscribedSegment]:
+        results: list[TranscribedSegment] = []
+        for track in tracks:
+            speech_chunks = self._detect_speech_chunks(track, sample_rate_hz)
+            if not speech_chunks:
+                continue
+            results.extend(
+                self._transcribe_chunks(
+                    model=model,
+                    samples=track,
+                    sample_rate_hz=sample_rate_hz,
+                    extract_start_sec=extract_start_sec,
+                    speech_chunks=speech_chunks,
+                )
+            )
+        if len(tracks) > 1:
+            # Speaker tracks interleave in time; cross-track duplicates are dropped by cue dedup.
+            results.sort(key=lambda seg: (seg.start_sec, seg.end_sec))
+        return results
+
     def transcribe_window(
         self,
         audio: ExtractedAudioWindow,
@@ -450,6 +488,9 @@ class FasterWhisperTranscriber:
         if samples.size == 0:
             return []
 
+        separator = self._get_separator()
+        tracks = separator.separate(samples, sample_rate_hz) if separator.enabled else [samples]
+
         extract_start_sec = (
             audio.extract_start_sec
             if audio.extract_start_sec is not None
@@ -459,16 +500,7 @@ class FasterWhisperTranscriber:
         with self._lock:
             model, active_device = self._ensure_model_locked()
             try:
-                speech_chunks = self._detect_speech_chunks(samples, sample_rate_hz)
-                if not speech_chunks:
-                    return []
-                return self._transcribe_chunks(
-                    model=model,
-                    samples=samples,
-                    sample_rate_hz=sample_rate_hz,
-                    extract_start_sec=extract_start_sec,
-                    speech_chunks=speech_chunks,
-                )
+                return self._transcribe_tracks(model, tracks, sample_rate_hz, extract_start_sec)
             except PipelineError:
                 raise
             except Exception as exc:
@@ -478,15 +510,8 @@ class FasterWhisperTranscriber:
                     self._model = None
                     cpu_model, _cpu_device = self._ensure_model_locked()
                     try:
-                        speech_chunks = self._detect_speech_chunks(samples, sample_rate_hz)
-                        if not speech_chunks:
-                            return []
-                        return self._transcribe_chunks(
-                            model=cpu_model,
-                            samples=samples,
-                            sample_rate_hz=sample_rate_hz,
-                            extract_start_sec=extract_start_sec,
-                            speech_chunks=speech_chunks,
+                        return self._transcribe_tracks(
+                            cpu_model, tracks, sample_rate_hz, extract_start_sec
                         )
                     except PipelineError:
                         raise

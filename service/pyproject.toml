@@ -21,6 +21,10 @@ cuda = [
     "nvidia-cublas-cu12>=12.4.0,<13.0.0",
     "nvidia-cudnn-cu12>=9.1.0,<10.0.0",
 ]
+separation = [
+    "clearvoice>=0.1.2,<0.2.0",
+    "demucs>=4.1.0,<5.0.0",
+]
 
 [dependency-groups]
 dev = [
@@ -36,6 +40,10 @@ vod-sub-service = "vod_sub_service.main:run"
 [build-system]
 requires = ["hatchling>=1.25.0"]
 build-backend = "hatchling.build"
+
+[tool.uv]
+# The companion service targets Linux only (systemd --user, NVIDIA CUDA).
+environments = ["sys_platform == 'linux'"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/vod_sub_service"]
