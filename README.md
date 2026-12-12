@@ -20,6 +20,8 @@ A Chromium MV3 extension synchronizes a subtitle overlay to the Twitch player an
    uv sync --project service --extra cuda --extra hf-translator
    ```
 
+   For optional audio separation (`VST_SEPARATION`, see `deploy/systemd/service.env.example`), add `--extra separation` to the same command. `uv sync` removes any extra it is not given, so always list them together.
+
 2. Run the service on loopback (`127.0.0.1:8765`):
 
    ```bash
