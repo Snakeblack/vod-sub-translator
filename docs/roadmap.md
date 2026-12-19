@@ -16,7 +16,6 @@
 | Decisión | Propietario | Último momento responsable |
 | :--- | :--- | :--- |
 | Selección definitiva de pesos de traducción multilingüe para pares distintos a `en→es` y política comercial frente a CC-BY-NC-4.0 | Autor del proyecto | Antes de la fase 6 (empaquetado en tienda o distribución comercial). |
-| Estrategia de captura de audio y modelos cuantizados del fallback en navegador (Arquitectura B: WebGPU + Offscreen Document vs tabCapture) | Autor del proyecto | Al abrir la fase 5 (tras validar el MVP con Arquitectura A). |
 | Diseño de almacenamiento de API keys y selección de proveedores cloud (Arquitectura C) | Autor del proyecto | Después de validar demanda tras las fases 4 y 5 (fuera del MVP). |
 | Soporte de directos de Twitch en vivo y otras plataformas (YouTube, etc.) | Autor del proyecto | Tras completar y validar la fase 4 sobre VODs de Twitch. |
 | Exportación de archivos `.srt` y personalización avanzada de tipografía/posición del overlay | Autor del proyecto | Después de la fase 4, según uso real del MVP. |

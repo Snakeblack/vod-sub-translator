@@ -93,7 +93,7 @@ function parseErrorEnvelope(body: unknown, statusCode: number): { code: string; 
   };
 }
 
-function validateWindowRequest(request: WindowRequest): void {
+export function validateWindowRequest(request: WindowRequest): void {
   if (!isValidVodId(request.vodId)) {
     throw new ProviderError('invalid_vod_id', 'vodId must contain 1 to 20 ASCII digits');
   }

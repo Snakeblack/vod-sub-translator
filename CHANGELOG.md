@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Browser fallback subtitle provider (WebGPU/ONNX) behind SubtitleProvider, with in-browser model download and cache, an IndexedDB window cache and automatic local-to-browser selection (5-browser-webgpu-provider)
+
 ## [0.1.0] - 2026-12-19
 
 ### Added

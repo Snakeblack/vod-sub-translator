@@ -50,3 +50,16 @@ Use this guide to verify `vod-sub-translator` end-to-end on a real multilingual 
 ## Expected log fields
 
 Each processed window emits a single-line JSON record on stdout / `journald` with timing per stage (`cache_lookup_ms`, `resolve_url_ms`, `extract_audio_ms`, `transcribe_ms`, `filter_ms`, `translate_ms`, `deduplicate_ms`, `cache_write_ms`, `total_ms`), `cache_hit`, `device`, `segments_total`, `segments_retained`, `segments_filtered`, and `cues_deduplicated`, without raw transcript text or signed CDN URLs.
+
+## Browser engine fallback (needs WebGPU)
+
+Automated tests cover the engine with test doubles only; run these steps on a real browser after changing anything under `extension/src/offscreen/`. A headless Brave or Chromium on Linux exposes a WebGPU adapter only with `--enable-unsafe-webgpu --ignore-gpu-blocklist --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface`.
+
+1. Stop the local companion service, open the popup and set **Subtitle engine** to `Auto (local service, browser fallback)`.
+2. Click **Check service** and confirm **Connection** shows **Connected**, **Engine** shows `Browser (WebGPU)` and **Compute device** shows `WebGPU`.
+3. Open a public multilingual Twitch VOD and play it. The first window downloads the models: expect a `timeout` error in the popup on a slow connection, then subtitles once the download ends.
+4. Confirm translated cues appear in sync, and that speech outside the source language shows no cue while **Source language only** is checked.
+5. Seek back to a minute already subtitled and confirm its cues appear at once, also after restarting the browser.
+6. Start the local service, click **Check service** and confirm **Engine** returns to `Local service`.
+7. Set **Subtitle engine** to `Local service only`, stop the service and confirm **Connection** shows **Disconnected** and no subtitles appear.
+8. In a browser profile with WebGPU disabled, confirm `Auto` keeps **Disconnected** and the error panel names the missing WebGPU adapter.
