@@ -14,3 +14,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Implement look-ahead window scheduler with end-to-end seek cancellation, complete popup controls and error diagnostics, optional systemd --user unit, and MVP verification runbook (4-look-ahead-scheduler-mvp)
 - Hybrid acoustic+text language filtering, tuned Silero VAD, per-segment language re-check on every segment, and popup [hidden] display fix (hybrid-lang-filter)
 - Optional pre-transcription audio separation: Demucs htdemucs vocal isolation (B) and MossFormer2 two-speaker separation (C), selected by VST_SEPARATION, with ADR 0003 amended (audio-separation)
+
+### Changed
+- Document that the separation extra must be synced together with the cuda (and hf-translator) extras (separation-sync-docs)
