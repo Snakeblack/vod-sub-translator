@@ -1,0 +1,142 @@
+{
+  "schema": "idd-state/v1",
+  "change": "separation-sync-docs",
+  "mode": "idd",
+  "status": "closed",
+  "intent": {
+    "request": "ahora no veo los subtitulos",
+    "requested_at": "2026-12-12T17:50:09.862Z",
+    "kind": "docs",
+    "summary": "Document that the separation extra must be synced together with the cuda (and hf-translator) extras",
+    "acceptance": "service.env.example and README tell to run uv sync with --extra cuda --extra hf-translator --extra separation, so enabling separation never uninstalls the CUDA 12 libraries"
+  },
+  "facts": {
+    "basis": "Root cause verified: uv sync with only --extra separation removed nvidia-cublas-cu12, forcing CPU"
+  },
+  "plan": {
+    "paths": [
+      "README.md",
+      "deploy/systemd/service.env.example"
+    ],
+    "work_units": 1,
+    "decision": false,
+    "operations": []
+  },
+  "signals": [
+    {
+      "id": "always",
+      "reason": "every change with a resolved intent",
+      "source": "declaration",
+      "recorded_turn": 24
+    }
+  ],
+  "obligations": [
+    {
+      "id": "checks-pass",
+      "signal": "always",
+      "status": "satisfied",
+      "evidence": [
+        "ev-1"
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "id": "user-decision",
+      "status": "resolved",
+      "reason": "Commit the uncommitted B+C work (audio-separation) so this docs change's diff only holds the docs fix, then commit the docs fix?",
+      "opened_turn": 24,
+      "answer": "de momento dejalo así, sube a main lo que hay ahora ya que funciona y tenemos el mvp terminado, es decir si ya estan hecho los commits, pr y luego merge a main",
+      "source": "user-unverified",
+      "resolved_at": "2026-12-19T10:33:53.288Z",
+      "resolved_turn": 47
+    },
+    {
+      "id": "base-moved",
+      "status": "resolved",
+      "reason": "The product code in the diff belongs to the closed change audio-separation, committed as b44965f after this change opened; only e0b08fe (README.md, deploy/systemd/service.env.example) is this change's",
+      "from": "611fe56fbdea7e7a3b81cb9c78b7b240c5d23767",
+      "to": "b44965f0f369888931c73555197d166e280f98d5",
+      "commits": 1,
+      "paths": [
+        "CHANGELOG.md",
+        "deploy/systemd/service.env.example",
+        "docs/architecture/decisions/0003-multilingual-transcribe-then-filter-and-translate.md",
+        "docs/architecture/decisions/0006-optional-pre-transcription-audio-separation.md",
+        "docs/architecture/technical-baseline.md",
+        "service/pyproject.toml",
+        "service/src/vod_sub_service/pipeline/config.py",
+        "service/src/vod_sub_service/pipeline/separation.py",
+        "service/src/vod_sub_service/pipeline/transcriber.py",
+        "service/tests/test_pipeline_separation.py",
+        "service/uv.lock"
+      ],
+      "archived": [
+        "2026-12-12-audio-separation"
+      ],
+      "opened_turn": 47,
+      "answer": "La base de este cambio pasa a un commit posterior, así que los commits intermedios y las rutas que cambian salen de su diff. ¿Son todos de otros cambios? → De otros cambios: muevo la base",
+      "source": "user-dialog",
+      "resolved_at": "2026-12-19T10:34:50.305Z",
+      "resolved_turn": 47
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev-1",
+      "kind": "check-run",
+      "obligation": "checks-pass",
+      "recorded_at": "2026-12-19T10:34:59.951Z",
+      "detail": {
+        "tree": "sha256:56f3fb3ce46654e32710b73d055ab7588c655d6e108c9b85287668257df8ba2a",
+        "runs": [
+          "run-1",
+          "run-2",
+          "run-3"
+        ]
+      }
+    }
+  ],
+  "base": "b44965f0f369888931c73555197d166e280f98d5",
+  "base_moves": [
+    {
+      "from": "611fe56fbdea7e7a3b81cb9c78b7b240c5d23767",
+      "to": "b44965f0f369888931c73555197d166e280f98d5",
+      "reason": "The product code in the diff belongs to the closed change audio-separation, committed as b44965f after this change opened; only e0b08fe (README.md, deploy/systemd/service.env.example) is this change's",
+      "moved_at": "2026-12-19T10:34:50.305Z"
+    }
+  ],
+  "runs": [
+    {
+      "id": "run-1",
+      "purpose": "checks",
+      "name": "test",
+      "command": "pnpm --dir extension test && uv run --project service pytest",
+      "exit_code": 0,
+      "output_sha256": "sha256:080379c11322424ae9cd8166379205145213a9507bebc57623f40e3f07e96036",
+      "tree": "sha256:56f3fb3ce46654e32710b73d055ab7588c655d6e108c9b85287668257df8ba2a",
+      "recorded_at": "2026-12-19T10:34:59.951Z"
+    },
+    {
+      "id": "run-2",
+      "purpose": "checks",
+      "name": "lint",
+      "command": "pnpm --dir extension lint && uv run --project service ruff check .",
+      "exit_code": 0,
+      "output_sha256": "sha256:7fbbec9850287cb67c52e9504ba31c022e3b12ae010ed76d4c838bfba797555e",
+      "tree": "sha256:56f3fb3ce46654e32710b73d055ab7588c655d6e108c9b85287668257df8ba2a",
+      "recorded_at": "2026-12-19T10:34:59.951Z"
+    },
+    {
+      "id": "run-3",
+      "purpose": "checks",
+      "name": "typecheck",
+      "command": "pnpm --dir extension typecheck",
+      "exit_code": 0,
+      "output_sha256": "sha256:8366207267355d3e3d5bf3bf6e8c94c5f93f6078c34f08973fa2b38cdda6cc92",
+      "tree": "sha256:56f3fb3ce46654e32710b73d055ab7588c655d6e108c9b85287668257df8ba2a",
+      "recorded_at": "2026-12-19T10:34:59.951Z"
+    }
+  ],
+  "closed_at": "2026-12-19T10:34:59.976Z"
+}
