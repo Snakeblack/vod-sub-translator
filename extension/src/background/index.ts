@@ -14,7 +14,12 @@ import {
   type RuntimeResponse,
   type UserPreferences,
 } from '../core/types';
+import { BROWSER_ENGINE_UNAVAILABLE, EngineSelectingProvider } from '../core/provider-selector';
+import { IndexedDbWindowCache } from '../core/window-cache';
+import { OFFSCREEN_DOCUMENT_PATH } from '../offscreen/messages';
+import { BrowserWebGPUProvider } from './browser-provider';
 import { LocalServiceProvider } from './local-provider';
+import { OffscreenEngineClient, type OffscreenHost } from './offscreen-engine';
 
 export interface BackgroundSenderLike {
   id?: string;
@@ -25,6 +30,8 @@ export interface BackgroundDependencies {
   runtimeId: string;
   storage: StorageAreaLike;
   createProvider?: (preferences: UserPreferences) => SubtitleProvider;
+  /** Fallback engine that runs in the browser; without it only the local service is used. */
+  browserProvider?: SubtitleProvider;
   now?: () => string;
   onPlaybackPreferencesChanged?: (preferences: PublicPlaybackPreferences) => void;
 }
@@ -44,6 +51,7 @@ const HEALTH_RECOVERABLE_ERROR_CODES: ReadonlySet<string> = new Set([
   'forbidden_host',
   'invalid_response',
   'invalid_service_url',
+  BROWSER_ENGINE_UNAVAILABLE,
 ]);
 
 interface InFlightWindowEntry {
@@ -72,11 +80,19 @@ export function createBackgroundController(deps: BackgroundDependencies): {
 } {
   const createProvider =
     deps.createProvider ??
-    ((preferences: UserPreferences) =>
-      new LocalServiceProvider({
+    ((preferences: UserPreferences) => {
+      const local = new LocalServiceProvider({
         serviceUrl: preferences.serviceUrl,
         authToken: preferences.authToken,
-      }));
+      });
+      return deps.browserProvider
+        ? new EngineSelectingProvider({
+            mode: preferences.providerMode,
+            local,
+            browser: deps.browserProvider,
+          })
+        : local;
+    });
   const now = deps.now ?? (() => new Date().toISOString());
 
   const inFlightWindows = new Map<string, InFlightWindowEntry>();
@@ -449,6 +465,24 @@ export function createBackgroundController(deps: BackgroundDependencies): {
   return { handleMessage, cancelTabRequests };
 }
 
+function createChromeOffscreenHost(): OffscreenHost {
+  return {
+    hasDocument: async () =>
+      (
+        await chrome.runtime.getContexts({
+          contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
+        })
+      ).length > 0,
+    createDocument: () =>
+      chrome.offscreen.createDocument({
+        url: OFFSCREEN_DOCUMENT_PATH,
+        reasons: [chrome.offscreen.Reason.WORKERS],
+        justification: 'Runs the speech recognition and translation models of the browser engine',
+      }),
+    sendMessage: (message) => chrome.runtime.sendMessage(message),
+  };
+}
+
 function registerChromeBackground(): void {
   if (typeof chrome === 'undefined' || !chrome.runtime?.onMessage || !chrome.storage?.local) {
     return;
@@ -483,6 +517,10 @@ function registerChromeBackground(): void {
       set: (items) => chrome.storage.local.set(items),
     },
     onPlaybackPreferencesChanged: broadcastPlaybackConfig,
+    browserProvider: new BrowserWebGPUProvider({
+      engine: new OffscreenEngineClient(createChromeOffscreenHost()),
+      cache: new IndexedDbWindowCache(),
+    }),
   });
 
   if (chrome.runtime.onConnect) {

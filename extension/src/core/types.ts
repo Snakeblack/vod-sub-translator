@@ -9,6 +9,10 @@ export const DEFAULT_LOOK_AHEAD_WINDOWS = 2;
 export const MAX_LOOK_AHEAD_WINDOWS = 4;
 export const PLAYBACK_CONFIG_PORT_NAME = 'vst-playback-config';
 
+/** Which subtitle engine the user allows: local service first with browser fallback, or only one. */
+export type ProviderMode = 'auto' | 'local' | 'browser';
+export type SubtitleEngine = 'local' | 'browser';
+
 export interface SubtitleCue {
   startSec: number;
   endSec: number;
@@ -46,10 +50,12 @@ export interface HealthCapabilities {
 export interface ProviderHealth {
   ok: boolean;
   status: 'connected' | 'degraded' | 'disconnected' | 'error';
+  /** Engine that answered; set by the engine selector. */
+  engine?: SubtitleEngine;
   apiVersion?: string;
   serviceVersion?: string;
-  device?: 'cuda' | 'cpu' | 'unknown';
-  mode?: 'stub' | 'local';
+  device?: 'cuda' | 'cpu' | 'webgpu' | 'unknown';
+  mode?: 'stub' | 'local' | 'browser';
   defaultWindowSec?: number;
   capabilities?: HealthCapabilities;
   errorCode?: string;
@@ -66,9 +72,13 @@ export interface UserPreferences {
   windowDurationSec: number;
   lookAheadWindows: number;
   authToken: string;
+  providerMode: ProviderMode;
 }
 
-export type PublicPlaybackPreferences = Omit<UserPreferences, 'authToken' | 'serviceUrl'>;
+export type PublicPlaybackPreferences = Omit<
+  UserPreferences,
+  'authToken' | 'serviceUrl' | 'providerMode'
+>;
 
 export interface PreferencesLoadResult {
   preferences: UserPreferences;

@@ -207,3 +207,45 @@ describe('preferences persistence and schema compatibility', () => {
     ).toThrow();
   });
 });
+
+describe('providerMode preference', () => {
+  it('defaults to auto and keeps v1 records stored before the preference existed', () => {
+    const legacy = {
+      schemaVersion: 1,
+      enabled: false,
+      sourceLang: 'fr',
+      targetLang: 'en',
+      sourceOnly: false,
+      serviceUrl: 'http://127.0.0.1:9000',
+      windowDurationSec: 45,
+      lookAheadWindows: 3,
+      authToken: 'secret',
+    };
+
+    const parsed = parseStoredPreferences(legacy);
+
+    expect(DEFAULT_PREFERENCES.providerMode).toBe('auto');
+    expect(parsed.wasReset).toBe(false);
+    expect(parsed.preferences).toEqual({ ...legacy, providerMode: 'auto' });
+  });
+
+  it('accepts auto, local and browser and rejects any other value', () => {
+    for (const mode of ['auto', 'local', 'browser'] as const) {
+      expect(applyPreferencesPatch(DEFAULT_PREFERENCES, { providerMode: mode }).providerMode).toBe(
+        mode,
+      );
+    }
+    for (const invalid of ['cloud', '', 'AUTO', 1, null]) {
+      const parsed = parseStoredPreferences({ ...DEFAULT_PREFERENCES, providerMode: invalid });
+      expect(parsed.wasReset).toBe(true);
+      expect(parsed.notice).toBe(CORRUPTED_PREFERENCES_NOTICE);
+    }
+  });
+
+  it('is not exposed to content scripts', () => {
+    const publicPrefs = toPublicPlaybackPreferences(
+      applyPreferencesPatch(DEFAULT_PREFERENCES, { providerMode: 'browser' }),
+    );
+    expect(publicPrefs).not.toHaveProperty('providerMode');
+  });
+});

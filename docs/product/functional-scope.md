@@ -36,7 +36,7 @@
 
 ### Recorrido 3 — Servicio local apagado o error puntual
 1. El espectador abre Twitch con el servicio local detenido.
-2. El popup informa estado desconectado (y en el futuro disparará el fallback a Arquitectura B).
+2. Con el motor en modo automático y WebGPU disponible, el motor del navegador (Arquitectura B) toma el relevo y el popup lo muestra como motor activo; sin WebGPU, o con el modo solo servicio local, el popup informa estado desconectado.
 3. El reproductor de Twitch funciona con normalidad sin errores en pantalla ni bloqueos.
 
 ## Primer slice (Walking Skeleton)
@@ -48,7 +48,7 @@ El primer corte vertical entregará el esqueleto completo extremo a extremo sobr
 <!-- ospec:section scope.exclusions -->
 ## Exclusiones explícitas del MVP
 
-- **Fallback en navegador (Arquitectura B — WebGPU/ONNX)**: diferido a un hito posterior al MVP (el puerto de proveedor queda preparado desde el día 1).
+- **Fallback en navegador (Arquitectura B — WebGPU/ONNX)**: fuera del MVP; entregado después en la fase 5 del roadmap (ADR 0007).
 - **Proveedores cloud de pago (Arquitectura C)**: fuera del MVP.
 - **Directos de Twitch en vivo** (sin línea temporal seekable HLS VOD).
 - **Otras plataformas de vídeo** (YouTube, Vimeo, reproductores genéricos).

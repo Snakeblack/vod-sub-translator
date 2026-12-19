@@ -5,6 +5,7 @@ import {
   MAX_LOOK_AHEAD_WINDOWS,
   MAX_WINDOW_DURATION_SEC,
   type PreferencesLoadResult,
+  type ProviderMode,
   type PublicPlaybackPreferences,
   type UserPreferences,
 } from './types';
@@ -29,6 +30,7 @@ export const BUILT_IN_TRANSLATION_PAIRS: ReadonlySet<string> = new Set([
   'it->en',
 ]);
 
+const PROVIDER_MODES: ReadonlySet<string> = new Set(['auto', 'local', 'browser']);
 const LANG_CODE_PATTERN = /^[a-z]{2,3}$/;
 const LOOPBACK_URL_PATTERN = /^http:\/\/127\.0\.0\.1(?::([0-9]{1,5}))?\/?$/;
 
@@ -42,6 +44,7 @@ export const DEFAULT_PREFERENCES: Readonly<UserPreferences> = Object.freeze({
   windowDurationSec: DEFAULT_WINDOW_DURATION_SEC,
   lookAheadWindows: DEFAULT_LOOK_AHEAD_WINDOWS,
   authToken: '',
+  providerMode: 'auto',
 });
 
 export interface StorageAreaLike {
@@ -97,6 +100,10 @@ function isValidWindowDuration(value: unknown): value is number {
   );
 }
 
+function isValidProviderMode(value: unknown): value is ProviderMode {
+  return typeof value === 'string' && PROVIDER_MODES.has(value);
+}
+
 function isValidLookAheadWindows(value: unknown): value is number {
   return (
     typeof value === 'number' &&
@@ -150,6 +157,8 @@ export function parseStoredPreferences(raw: unknown): PreferencesLoadResult {
       ? DEFAULT_PREFERENCES.lookAheadWindows
       : raw.lookAheadWindows;
   const authToken = raw.authToken === undefined ? DEFAULT_PREFERENCES.authToken : raw.authToken;
+  const providerMode =
+    raw.providerMode === undefined ? DEFAULT_PREFERENCES.providerMode : raw.providerMode;
 
   const normalizedUrl = normalizeLoopbackServiceUrl(rawServiceUrl);
 
@@ -162,7 +171,8 @@ export function parseStoredPreferences(raw: unknown): PreferencesLoadResult {
     !isValidWindowDuration(windowDurationSec) ||
     !isValidLookAheadWindows(lookAheadWindows) ||
     typeof authToken !== 'string' ||
-    authToken.length > 256
+    authToken.length > 256 ||
+    !isValidProviderMode(providerMode)
   ) {
     return {
       preferences: { ...DEFAULT_PREFERENCES },
@@ -182,6 +192,7 @@ export function parseStoredPreferences(raw: unknown): PreferencesLoadResult {
       windowDurationSec,
       lookAheadWindows,
       authToken: authToken.trim(),
+      providerMode,
     },
     wasReset: false,
   };

@@ -3,8 +3,16 @@
   "name": "VOD Sub Translator",
   "version": "0.1.0",
   "description": "Synchronized selective-language translated subtitles for public Twitch VODs using a local companion service.",
-  "permissions": ["storage"],
-  "host_permissions": ["http://127.0.0.1/*"],
+  "permissions": ["storage", "offscreen"],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "https://gql.twitch.tv/*",
+    "https://usher.ttvnw.net/*",
+    "https://*.cloudfront.net/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
   "background": {
     "service_worker": "background.js",
     "type": "module"

@@ -1,7 +1,7 @@
 # vod-sub-translator
 
 Local, zero-cost translated subtitles for public Twitch VODs (`/videos/<vod_id>`) in Brave and Chrome.
-A Chromium MV3 extension synchronizes a subtitle overlay to the Twitch player and schedules look-ahead windows against a local Linux companion service (`127.0.0.1`) that extracts bounded `Audio_Only` segments, transcribes in multilingual mode, filters to the chosen source language, and translates locally on GPU (or CPU fallback).
+A Chromium MV3 extension synchronizes a subtitle overlay to the Twitch player and schedules look-ahead windows against a local Linux companion service (`127.0.0.1`) that extracts bounded `Audio_Only` segments, transcribes in multilingual mode, filters to the chosen source language, and translates locally on GPU (or CPU fallback). When the service is unreachable, the extension falls back to an engine that runs inside the browser on WebGPU.
 
 ## Prerequisites
 
@@ -80,11 +80,23 @@ A Chromium MV3 extension synchronizes a subtitle overlay to the Twitch player an
    journalctl --user -u vod-sub-service.service -f
    ```
 
+## Browser engine (no local service)
+
+The extension carries a second engine that needs no companion service. It runs Whisper `base` on WebGPU and an OPUS-MT translation model inside an offscreen document of the extension, and reads the public `Audio_Only` rendition of the VOD directly from Twitch.
+
+- **Subtitle engine** under **Playback & connection** chooses it: `Auto` (default) uses the local service and switches to the browser only while the service is unreachable, `Local service only` never switches, and `Browser only (WebGPU)` never calls the service.
+- The **Engine** row of the popup shows which one answered: `Local service` or `Browser (WebGPU)`.
+- The first window downloads about 315 MB of model weights from `huggingface.co` and may time out; the download goes on and the browser keeps the weights for later sessions.
+- Finished windows are cached in the browser for 7 days (up to 5000 windows), so rewinding does not run the models again.
+- It needs a browser with WebGPU. Without a WebGPU adapter the popup keeps showing the local service as disconnected.
+- Accuracy is lower than the local service: a smaller speech model, a simpler language filter and no audio separation.
+
 ## Security notes
 
 - The service binds exclusively to `127.0.0.1` and rejects non-loopback `Host` headers and non-extension `Origin` headers.
 - Content scripts never call `127.0.0.1` or read stored secrets; all HTTP calls run inside the background service worker.
 - Set `VST_ALLOWED_ORIGINS=chrome-extension://<your-32-char-id>` and `VST_AUTH_TOKEN` in `~/.config/vod-sub-translator/service.env` (and enter the same token under **Playback & connection** in the popup) to lock the local API down to your extension instance.
+- The browser engine requests Twitch (`gql.twitch.tv`, `usher.ttvnw.net`) and its VOD CDN (`*.cloudfront.net`) without cookies or credentials, from a numeric VOD id only, and never downloads video. Model weights come from `huggingface.co`, each repository at a pinned commit; no code is loaded from a remote host.
 - All supported environment variables are documented in [deploy/systemd/service.env.example](deploy/systemd/service.env.example).
 
 ## Development checks

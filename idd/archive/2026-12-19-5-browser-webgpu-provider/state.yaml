@@ -1,0 +1,1149 @@
+{
+  "schema": "idd-state/v1",
+  "change": "5-browser-webgpu-provider",
+  "mode": "idd",
+  "status": "closed",
+  "intent": {
+    "request": "Work roadmap item 5 of docs/roadmap.md: Proveedor de respaldo en navegador (Arquitectura B — WebGPU/ONNX). Name its change 5-<slug>, so the roadmap counts it done.",
+    "requested_at": "2026-12-19T10:43:40.497Z",
+    "kind": "feature",
+    "summary": "Browser fallback subtitle provider (WebGPU/ONNX) behind SubtitleProvider, with in-browser model download and cache, an IndexedDB window cache and automatic local-to-browser selection",
+    "acceptance": "With the local service unreachable and the engine preference on auto, GET_HEALTH reports the browser engine and FETCH_WINDOW returns cues produced by BrowserWebGPUProvider; a repeated window is served from IndexedDB with cached=true; with the local service healthy every window still goes to it; the scheduler and the overlay are not modified. Vitest suites with test doubles show it; a run on a real WebGPU browser stays a documented manual check"
+  },
+  "facts": {
+    "coverage": [
+      {
+        "category": "inputs",
+        "question": "Which values does the engine preference accept and which is its default value (auto, local and browser), or is there no preference at all?"
+      },
+      {
+        "category": "uniqueness",
+        "cite": {
+          "kind": "path",
+          "path": "docs/architecture/decisions/0005-separated-data-ownership-and-ephemeral-audio.md",
+          "line": 23,
+          "sha256": "9a749e271d9efdf33b0b0f4cfcec511c3fbc1f2aa0a1ed9bb03b7ed968f7fcc5"
+        }
+      },
+      {
+        "category": "persistence",
+        "question": "Which quota and eviction does the IndexedDB window cache of the browser provider apply (TTL in days, maximum entries), and what happens to a corrupted entry?"
+      },
+      {
+        "category": "copy",
+        "question": "Which visible text does the popup use for the engine selector and for the active engine in the status card?"
+      },
+      {
+        "category": "url-state",
+        "cite": {
+          "kind": "path",
+          "path": "extension/src/popup/index.ts",
+          "line": 445,
+          "sha256": "289a48d48d7af5dbd0a870a7419895d91f6425c24de87aebc124334dd0e9cbc7"
+        }
+      },
+      {
+        "category": "accessibility",
+        "cite": {
+          "kind": "path",
+          "path": "extension/src/popup/index.html",
+          "line": 153,
+          "sha256": "be1603d253e5894b93eeef2b1d2afee4260e3286a73d7c9953f50f8f44af3b99"
+        }
+      },
+      {
+        "category": "errors",
+        "question": "Which failures of the local service make a window fall back to the browser provider, and what happens on a machine without WebGPU?"
+      }
+    ]
+  },
+  "plan": {
+    "paths": [
+      "README.md",
+      "docs/architecture/decisions/0007-browser-webgpu-fallback-provider.md",
+      "docs/architecture/technical-baseline.md",
+      "docs/mvp-verification.md",
+      "docs/product/functional-scope.md",
+      "docs/product/glossary.md",
+      "docs/roadmap.md",
+      "extension/package.json",
+      "extension/pnpm-lock.yaml",
+      "extension/public/manifest.json",
+      "extension/src/background/browser-provider.ts",
+      "extension/src/background/index.ts",
+      "extension/src/background/local-provider.ts",
+      "extension/src/background/offscreen-engine.ts",
+      "extension/src/core/preferences.ts",
+      "extension/src/core/provider-selector.ts",
+      "extension/src/core/types.ts",
+      "extension/src/core/window-cache.ts",
+      "extension/src/offscreen/engine.ts",
+      "extension/src/offscreen/index.html",
+      "extension/src/offscreen/index.ts",
+      "extension/src/offscreen/messages.ts",
+      "extension/src/offscreen/model-catalog.ts",
+      "extension/src/offscreen/models.ts",
+      "extension/src/offscreen/speech-chunks.ts",
+      "extension/src/offscreen/ts-demux.ts",
+      "extension/src/offscreen/twitch-audio.ts",
+      "extension/src/popup/index.html",
+      "extension/src/popup/index.ts",
+      "extension/tests/browser-engine.test.ts",
+      "extension/tests/browser-provider.test.ts",
+      "extension/tests/core.test.ts",
+      "extension/tests/models.test.ts",
+      "extension/tests/overlay.test.ts",
+      "extension/tests/provider-selector.test.ts",
+      "extension/tests/speech-chunks.test.ts",
+      "extension/tests/ts-demux.test.ts",
+      "extension/tests/twitch-audio.test.ts",
+      "extension/tests/window-cache.test.ts",
+      "extension/vite.config.ts"
+    ],
+    "work_units": 5,
+    "decision": true,
+    "operations": [],
+    "decisions": [
+      "Inference runs in an MV3 offscreen document, not in the service worker: Chrome suspends an idle worker after 30 seconds and the loaded models must outlive one message; the background reaches it by runtime messaging",
+      "The automatic selection is itself a SubtitleProvider that wraps the local and the browser adapters, so the background, the scheduler and the overlay keep depending only on the port",
+      "Model weights are downloaded from huggingface.co on first use and kept in the Cache API store of transformers.js; the ONNX Runtime wasm binaries ship inside the extension because MV3 forbids remotely hosted code",
+      "With sourceOnly the browser provider detects the language of each speech chunk with Whisper and drops the chunks of another language before translating: ADR 0003 forbids forcing one fixed language while the filter is on",
+      "Whisper runs on WebGPU and the OPUS-MT weights on the wasm backend: 8-bit graphs gain nothing on WebGPU and the texts of one window are short",
+      "Speech is cut by frame energy, not by a neural VAD: it adds no third model to download, at the price of a coarser language filter than the local service",
+      "Host permissions and the media allow-list name only the hosts probed on a real VOD (gql.twitch.tv, usher.ttvnw.net and the cloudfront.net CDN); every Twitch request omits credentials",
+      "A failure of the IndexedDB cache never fails a window: the provider treats a read error as a miss and ignores a write error",
+      "Each model is loaded at a pinned commit of its Hugging Face repository, listed in model-catalog.ts, and a pair without an entry is refused: a later push to the main branch of a repository cannot change the weights a fresh install downloads"
+    ]
+  },
+  "signals": [
+    {
+      "id": "always",
+      "reason": "every change with a resolved intent",
+      "source": "declaration",
+      "recorded_turn": 49
+    },
+    {
+      "id": "multi-unit-or-decision",
+      "reason": "declared 5 work units",
+      "source": "declaration",
+      "recorded_turn": 49
+    },
+    {
+      "id": "persistent-data",
+      "reason": "persistent data: touches extension/src/core/preferences.ts (matches extension/src/core/preferences.ts)",
+      "source": "declaration",
+      "recorded_turn": 49
+    },
+    {
+      "id": "security-boundary",
+      "reason": "declared a security boundary",
+      "source": "declaration",
+      "recorded_turn": 49
+    },
+    {
+      "id": "adr-or-quality-attribute",
+      "reason": "declared ADR 0001, 0002, 0003, 0004, 0005 and quality scenario graceful-degradation, provider-swappability",
+      "source": "declaration",
+      "recorded_turn": 49
+    }
+  ],
+  "impacts": [
+    {
+      "kind": "adr",
+      "id": "0001",
+      "impact": "conforms",
+      "reason": "The browser engine is one more adapter of SubtitleProvider and the selection wraps both adapters behind the same port; scheduler and overlay are untouched"
+    },
+    {
+      "kind": "adr",
+      "id": "0002",
+      "impact": "conforms",
+      "reason": "The browser provider serves the same aligned windows, reads its cache before inference and fetches only the audio rendition of the window"
+    },
+    {
+      "kind": "adr",
+      "id": "0003",
+      "impact": "conforms",
+      "reason": "The browser pipeline keeps the three steps: Whisper with language detection per speech chunk, deterministic source-language filter, then translation that preserves cue times; no fixed language is forced while the filter is on"
+    },
+    {
+      "kind": "adr",
+      "id": "0004",
+      "impact": "conforms",
+      "reason": "Calls to the local service still leave only from the background worker; the browser provider never calls 127.0.0.1, builds Twitch URLs from a numeric VOD id only and sends no cookies"
+    },
+    {
+      "kind": "adr",
+      "id": "0005",
+      "impact": "amends",
+      "reason": "The decision says the extension persists only preferences; the browser provider adds a regenerable IndexedDB cache of the windows it produces, owned by the extension, under the same window key. The review trigger of 0005 asks to reopen it at this point to define quota and eviction: a new ADR 0007 records them with the capture strategy and the models",
+      "record": "docs/architecture/decisions/0007-browser-webgpu-fallback-provider.md"
+    },
+    {
+      "kind": "scenario",
+      "id": "graceful-degradation",
+      "impact": "conforms",
+      "reason": "An unreachable local service now degrades to the browser engine; when that is unavailable too the popup keeps the disconnected state and the last error, and playback is never blocked"
+    },
+    {
+      "kind": "scenario",
+      "id": "provider-swappability",
+      "impact": "conforms",
+      "reason": "The extension picks the local engine first and the browser engine when /v1/health does not answer, through SubtitleProvider, with no change to overlay or scheduler"
+    }
+  ],
+  "attestations": [
+    {
+      "kind": "adr",
+      "id": "0001",
+      "evidence": "git diff shows no change in extension/src/core/scheduler.ts, extension/src/core/provider.ts or extension/src/content; tests/provider-selector.test.ts and tests/browser-provider.test.ts drive the selector and the background with in-memory provider doubles and no network",
+      "recorded_at": "2026-12-19T11:14:48.809Z"
+    },
+    {
+      "kind": "adr",
+      "id": "0002",
+      "evidence": "tests/twitch-audio.test.ts shows only the segments that overlap the window are fetched and never the video rendition; tests/browser-provider.test.ts shows a repeated window is served from the cache without running the engine, also after a worker restart; in headless Brave 159 a repeated window came back cached in 2 ms",
+      "recorded_at": "2026-12-19T11:14:49.091Z"
+    },
+    {
+      "kind": "adr",
+      "id": "0003",
+      "evidence": "tests/browser-engine.test.ts feeds mixed chunks (source language, another language, target language, silence) and shows the filter keeps only the source language and translation keeps cue times and order; with the real models in headless Brave a Spanish VOD with source en gave 0 cues with the filter on and 22 Spanish cues with it off",
+      "recorded_at": "2026-12-19T11:14:49.368Z"
+    },
+    {
+      "kind": "adr",
+      "id": "0004",
+      "evidence": "grep finds no 127.0.0.1 or localhost reference under extension/src/offscreen or extension/src/content; tests/twitch-audio.test.ts shows a non-numeric VOD id is refused before any request and every Twitch request omits credentials; the local-service contract and its tests are untouched and pass",
+      "recorded_at": "2026-12-19T11:14:49.619Z"
+    },
+    {
+      "kind": "scenario",
+      "id": "graceful-degradation",
+      "evidence": "tests/provider-selector.test.ts and tests/browser-provider.test.ts simulate an unreachable service, typed errors, timeouts and a machine without WebGPU; headless Brave without a WebGPU adapter kept the disconnected state with both reasons and returned service_unreachable for a window",
+      "recorded_at": "2026-12-19T11:14:49.882Z"
+    },
+    {
+      "kind": "scenario",
+      "id": "provider-swappability",
+      "evidence": "The browser engine and the selector are new SubtitleProvider adapters; overlay and scheduler sources are unchanged and the selector tests run with provider doubles only",
+      "recorded_at": "2026-12-19T11:14:50.157Z"
+    }
+  ],
+  "obligations": [
+    {
+      "id": "checks-pass",
+      "signal": "always",
+      "status": "satisfied",
+      "evidence": [
+        "ev-9"
+      ]
+    },
+    {
+      "id": "living-doc",
+      "signal": "multi-unit-or-decision",
+      "status": "satisfied",
+      "evidence": [
+        "ev-10"
+      ]
+    },
+    {
+      "id": "migration-compat-and-test",
+      "signal": "persistent-data",
+      "status": "satisfied",
+      "evidence": [
+        "ev-7"
+      ]
+    },
+    {
+      "id": "trust-review",
+      "signal": "security-boundary",
+      "status": "satisfied",
+      "evidence": [
+        "ev-8"
+      ]
+    },
+    {
+      "id": "adr-impact-declaration",
+      "signal": "adr-or-quality-attribute",
+      "status": "satisfied",
+      "evidence": [
+        "ev-3"
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "id": "open-facts",
+      "status": "resolved",
+      "options": [
+        {
+          "question": "Which values does the engine preference accept and which is its default value (auto, local and browser), or is there no preference at all?",
+          "options": [
+            {
+              "label": "providerMode preference with auto (default), local and browser in the advanced settings of the popup",
+              "why": "the roadmap asks for automatic fallback, and a user with the companion can still forbid the model download with local"
+            },
+            {
+              "label": "Same preference with local as default, so the browser engine is opt-in",
+              "why": "no unrequested download of about 300 MB, but a machine without the companion shows disconnected until the user changes it"
+            },
+            {
+              "label": "No preference, always automatic",
+              "why": "nothing to configure, but no way to forbid the download or to force the browser engine"
+            }
+          ]
+        },
+        {
+          "question": "Which quota and eviction does the IndexedDB window cache of the browser provider apply (TTL in days, maximum entries), and what happens to a corrupted entry?",
+          "options": [
+            {
+              "label": "Mirror the local service cache",
+              "why": "7-day TTL, 5000 entries with the least recently used evicted first, a corrupted or stale entry counts as a miss and is deleted: one policy to reason about in both engines"
+            },
+            {
+              "label": "Smaller footprint",
+              "why": "24-hour TTL and 500 entries: less browser storage, but rewinding an older VOD reprocesses its windows on a slow engine"
+            },
+            {
+              "label": "No eviction, bounded only by the browser storage quota",
+              "why": "simplest, but the cache grows without limit"
+            }
+          ]
+        },
+        {
+          "question": "Which visible text does the popup use for the engine selector and for the active engine in the status card?",
+          "options": [
+            {
+              "label": "English like the rest of the popup",
+              "why": "selector \"Subtitle engine\" with \"Auto (local service, browser fallback)\", \"Local service only\" and \"Browser only (WebGPU)\", and a status row \"Engine: Local service\" or \"Engine: Browser (WebGPU)\": matches the existing copy"
+            },
+            {
+              "label": "Spanish labels for the new controls only",
+              "why": "closer to the author language, but mixes two languages in one popup"
+            }
+          ]
+        },
+        {
+          "question": "Which failures of the local service make a window fall back to the browser provider, and what happens on a machine without WebGPU?",
+          "options": [
+            {
+              "label": "Only when the local service is unreachable (connection refused or health timeout); typed errors of a reachable service such as VOD not found, unauthorized or incompatible version surface as today; without a WebGPU adapter the browser provider reports unavailable and the popup keeps the disconnected state",
+              "why": "a fallback never hides a real error of A"
+            },
+            {
+              "label": "Any failure of the local service, including 5xx and window timeouts",
+              "why": "more windows get subtitles, but errors of A are masked and each failed window is processed twice"
+            },
+            {
+              "label": "Only when unreachable, plus a WASM CPU path when WebGPU is missing",
+              "why": "works on every machine, but transcription runs far slower than playback"
+            }
+          ]
+        }
+      ],
+      "opened_turn": 49,
+      "recommendations": [
+        {
+          "question": "Which values does the engine preference accept and which is its default value (auto, local and browser), or is there no preference at all?",
+          "answer": "providerMode preference with auto (default), local and browser in the advanced settings of the popup: the roadmap asks for automatic fallback, and a user with the companion can still forbid the model download with local"
+        },
+        {
+          "question": "Which quota and eviction does the IndexedDB window cache of the browser provider apply (TTL in days, maximum entries), and what happens to a corrupted entry?",
+          "answer": "Mirror the local service cache: 7-day TTL, 5000 entries with the least recently used evicted first, a corrupted or stale entry counts as a miss and is deleted: one policy to reason about in both engines"
+        },
+        {
+          "question": "Which visible text does the popup use for the engine selector and for the active engine in the status card?",
+          "answer": "English like the rest of the popup: selector \"Subtitle engine\" with \"Auto (local service, browser fallback)\", \"Local service only\" and \"Browser only (WebGPU)\", and a status row \"Engine: Local service\" or \"Engine: Browser (WebGPU)\": matches the existing copy"
+        },
+        {
+          "question": "Which failures of the local service make a window fall back to the browser provider, and what happens on a machine without WebGPU?",
+          "answer": "Only when the local service is unreachable (connection refused or health timeout); typed errors of a reachable service such as VOD not found, unauthorized or incompatible version surface as today; without a WebGPU adapter the browser provider reports unavailable and the popup keeps the disconnected state: a fallback never hides a real error of A"
+        }
+      ],
+      "answer": "Which values does the engine preference accept and which is its default value (auto, local and browser), or is there no preference at all? → providerMode preference with auto (default), local and browser in the advanced settings of the popup: the roadmap asks for automatic fallback, and a user with the companion can still forbid the model download with local\nWhich quota and eviction does the IndexedDB window cache of the browser provider apply (TTL in days, maximum entries), and what happens to a corrupted entry? → Mirror the local service cache: 7-day TTL, 5000 entries with the least recently used evicted first, a corrupted or stale entry counts as a miss and is deleted: one policy to reason about in both engines\nWhich visible text does the popup use for the engine selector and for the active engine in the status card? → English like the rest of the popup: selector \"Subtitle engine\" with \"Auto (local service, browser fallback)\", \"Local service only\" and \"Browser only (WebGPU)\", and a status row \"Engine: Local service\" or \"Engine: Browser (WebGPU)\": matches the existing copy\nWhich failures of the local service make a window fall back to the browser provider, and what happens on a machine without WebGPU? → Only when the local service is unreachable (connection refused or health timeout); typed errors of a reachable service such as VOD not found, unauthorized or incompatible version surface as today; without a WebGPU adapter the browser provider reports unavailable and the popup keeps the disconnected state: a fallback never hides a real error of A",
+      "source": "delegated",
+      "run": "auto-20261219-103827",
+      "resolved_at": "2026-12-19T10:44:22.691Z",
+      "resolved_turn": 50
+    },
+    {
+      "id": "user-decision",
+      "status": "resolved",
+      "reason": "Deferred roadmap decision due on opening phase 5: which audio capture strategy and which quantized models does the browser fallback use?",
+      "options": [
+        {
+          "question": "Deferred roadmap decision due on opening phase 5: which audio capture strategy and which quantized models does the browser fallback use?",
+          "options": [
+            {
+              "label": "Offscreen document fetching the public Audio_Only HLS segments, with onnx-community/whisper-base (fp32 encoder, q4 decoder, about 205 MB) and the quantized Xenova/opus-mt weights of the selected pair (about 110 MB)",
+              "why": "keeps look-ahead, sends no cookies and fits laptop GPUs; costs host permissions for the Twitch GQL, usher and VOD CDN hosts"
+            },
+            {
+              "label": "Same capture with onnx-community/whisper-small",
+              "why": "better multilingual accuracy, about three times the download and GPU memory"
+            },
+            {
+              "label": "chrome.tabCapture of the tab audio in real time with whisper-base",
+              "why": "no Twitch hosts to authorize, but no look-ahead, so each cue appears seconds after its speech, and it needs a click on the extension per tab"
+            }
+          ]
+        }
+      ],
+      "opened_turn": 49,
+      "answer": "Deferred roadmap decision due on opening phase 5: which audio capture strategy and which quantized models does the browser fallback use? → Offscreen document fetching the public Audio_Only HLS segments, with onnx-community/whisper-base (fp32 encoder, q4 decoder, about 205 MB) and the quantized Xenova/opus-mt weights of the selected pair (about 110 MB): keeps look-ahead, sends no cookies and fits laptop GPUs; costs host permissions for the Twitch GQL, usher and VOD CDN hosts",
+      "source": "user-dialog",
+      "resolved_at": "2026-12-19T10:49:27.720Z",
+      "resolved_turn": 51
+    },
+    {
+      "id": "adr-amend-or-contradict",
+      "status": "resolved",
+      "reason": "ADR 0005 amends: The decision says the extension persists only preferences; the browser provider adds a regenerable IndexedDB cache of the windows it produces, owned by the extension, under the same window key. The review trigger of 0005 asks to reopen it at this point to define quota and eviction: a new ADR 0007 records them with the capture strategy and the models",
+      "opened_turn": 49,
+      "answer": "Este cambio enmienda o contradice un ADR. ¿Apruebas la enmienda? → Apruebo: se enmienda el ADR",
+      "source": "user-dialog",
+      "resolved_at": "2026-12-19T10:49:04.285Z",
+      "resolved_turn": 51
+    },
+    {
+      "id": "user-decision",
+      "status": "resolved",
+      "reason": "The automatic run blocked the installation of two dependencies in extension/: do you approve installing @huggingface/transformers@^4.3.2 and the dev dependency fake-indexeddb@^6.2.9?",
+      "options": [
+        {
+          "question": "The automatic run blocked the installation of two dependencies in extension/: do you approve installing @huggingface/transformers@^4.3.2 and the dev dependency fake-indexeddb@^6.2.9?",
+          "options": [
+            {
+              "label": "Approve both",
+              "why": "@huggingface/transformers (Apache-2.0, brings onnxruntime-web, MIT) runs the Whisper and OPUS-MT models the approved ADR 0007 names, and fake-indexeddb (Apache-2.0, tests only) lets the cache tests run against real IndexedDB transaction semantics"
+            },
+            {
+              "label": "Approve only @huggingface/transformers and test the cache with a hand-written in-memory double",
+              "why": "one dev dependency less, but the tests stop exercising IndexedDB transactions, cursors and indexes"
+            },
+            {
+              "label": "Decline both",
+              "why": "nothing is installed, but the browser engine cannot be built and the item stays open"
+            }
+          ]
+        }
+      ],
+      "opened_turn": 52,
+      "answer": "The automatic run blocked the installation of two dependencies in extension/: do you approve installing @huggingface/transformers@^4.3.2 and the dev dependency fake-indexeddb@^6.2.9? → Approve both: @huggingface/transformers (Apache-2.0, brings onnxruntime-web, MIT) runs the Whisper and OPUS-MT models the approved ADR 0007 names, and fake-indexeddb (Apache-2.0, tests only) lets the cache tests run against real IndexedDB transaction semantics",
+      "source": "user-dialog",
+      "resolved_at": "2026-12-19T11:04:06.996Z",
+      "resolved_turn": 53
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev-1",
+      "kind": "migration-test",
+      "obligation": "migration-compat-and-test",
+      "recorded_at": "2026-12-19T10:46:46.543Z",
+      "detail": {
+        "run": "run-1",
+        "tree": "sha256:11935485ab6f325b3675ccc7cbef2f1b19845cf4b12544843961247d507b1365",
+        "plan": "providerMode is additive under schemaVersion 1: a stored record without it loads with auto and is never reset, so no data migration runs; rollback is safe because the previous build ignores the unknown key"
+      }
+    },
+    {
+      "id": "ev-2",
+      "kind": "check-run",
+      "obligation": "checks-pass",
+      "recorded_at": "2026-12-19T11:10:59.850Z",
+      "detail": {
+        "tree": "sha256:fed018bb81cbafb28da4e69ac14860ac8e8c490cee8d44d3fceff9dfe68366e2",
+        "runs": [
+          "run-2",
+          "run-3",
+          "run-4"
+        ]
+      }
+    },
+    {
+      "id": "ev-3",
+      "kind": "adr-impact-declaration",
+      "obligation": "adr-impact-declaration",
+      "recorded_at": "2026-12-19T11:10:59.850Z",
+      "detail": {
+        "refs": [
+          "adr:0001 conforms",
+          "adr:0002 conforms",
+          "adr:0003 conforms",
+          "adr:0004 conforms",
+          "adr:0005 amends",
+          "scenario:graceful-degradation conforms",
+          "scenario:provider-swappability conforms"
+        ],
+        "records": [
+          "docs/architecture/decisions/0007-browser-webgpu-fallback-provider.md"
+        ]
+      }
+    },
+    {
+      "id": "ev-4",
+      "kind": "migration-test",
+      "obligation": "migration-compat-and-test",
+      "recorded_at": "2026-12-19T11:11:13.387Z",
+      "detail": {
+        "run": "run-5",
+        "tree": "sha256:ebfda2f925bb983f58e6d74f5579138e85c36b200b069f0bfe087994eb356f0a",
+        "plan": "providerMode is additive under schemaVersion 1: a stored record without it loads with auto and is never reset, so no data migration runs; rollback is safe because the previous build ignores the unknown key. The IndexedDB window cache is a new database (vst-browser-window-cache, version 1) that holds only regenerable data: an older build never opens it and deleting it loses nothing"
+      }
+    },
+    {
+      "id": "ev-5",
+      "kind": "frozen-review",
+      "obligation": "trust-review",
+      "recorded_at": "2026-12-19T11:17:27.489Z",
+      "detail": {
+        "lineage_id": "sha256:9d2a0ac48f70fd3a633f37e3196e95a592e20549520c4b6bd9fd0274bbea0c28",
+        "candidate_id": "sha256:0852b7d2637991ed4736533d672c6fe4bf8d897503c1f5e1e9fec138223ff2ef",
+        "candidate_tree": "8b0e13155042051d4db20307537dc31a98343669",
+        "findings_digest": "sha256:a036dec90c787630d83358d95cb3453d2204641573a960bd2370e8539d70e17f",
+        "attestation": "relayed"
+      }
+    },
+    {
+      "id": "ev-6",
+      "kind": "check-run",
+      "obligation": "checks-pass",
+      "recorded_at": "2026-12-19T11:19:27.870Z",
+      "detail": {
+        "tree": "sha256:de210d59c276f0b267d5a72d5aafffd6062b55c752302cd8c421661618ed27d7",
+        "runs": [
+          "run-6",
+          "run-7",
+          "run-8"
+        ]
+      }
+    },
+    {
+      "id": "ev-7",
+      "kind": "migration-test",
+      "obligation": "migration-compat-and-test",
+      "recorded_at": "2026-12-19T11:19:36.575Z",
+      "detail": {
+        "run": "run-9",
+        "tree": "sha256:4c3b7096ed130f58219d9349f5b641ffec3523f4fd2e073c5384ce1f87ed35c2",
+        "plan": "providerMode is additive under schemaVersion 1: stored preferences without it load with auto and an invalid value falls back to auto, so no stored data is rewritten; an older build ignores the unknown field. The IndexedDB window cache is a new, regenerable database: rolling back leaves it unused and it can be deleted without loss."
+      }
+    },
+    {
+      "id": "ev-8",
+      "kind": "frozen-review",
+      "obligation": "trust-review",
+      "recorded_at": "2026-12-19T11:22:08.932Z",
+      "detail": {
+        "lineage_id": "sha256:45e45543dd508211b280d665b4f4be205f2952701475a3c0934d7e6c8d51083d",
+        "candidate_id": "sha256:c23f8a17c7f746836a96a739cb34be58789c2747eb599131da320c2d93eaae8c",
+        "candidate_tree": "f4904b91338bc6ce07f6b5cf6f7a16e713ff8e8f",
+        "findings_digest": "sha256:4d59fd4aa8eefff6dbf7cd085cc100ee928217573658f8bbc301aa4a3f1adc0f",
+        "attestation": "relayed"
+      }
+    },
+    {
+      "id": "ev-9",
+      "kind": "check-run",
+      "obligation": "checks-pass",
+      "recorded_at": "2026-12-19T11:22:17.167Z",
+      "detail": {
+        "tree": "sha256:de210d59c276f0b267d5a72d5aafffd6062b55c752302cd8c421661618ed27d7",
+        "runs": [
+          "run-10",
+          "run-11",
+          "run-12"
+        ]
+      }
+    },
+    {
+      "id": "ev-10",
+      "kind": "living-doc-current",
+      "obligation": "living-doc",
+      "recorded_at": "2026-12-19T11:22:21.154Z"
+    }
+  ],
+  "base": "e050d90c592fee449cfede98873a843200a70ed7",
+  "runs": [
+    {
+      "id": "run-1",
+      "purpose": "migration-test",
+      "command": "pnpm --dir extension exec vitest run tests/core.test.ts tests/provider-selector.test.ts",
+      "exit_code": 0,
+      "output_sha256": "sha256:201462e9032e554852710a0e585d91dba020217d353a791b0420928d9bb5cf7d",
+      "tree": "sha256:11935485ab6f325b3675ccc7cbef2f1b19845cf4b12544843961247d507b1365",
+      "recorded_at": "2026-12-19T10:46:46.543Z"
+    },
+    {
+      "id": "run-2",
+      "purpose": "checks",
+      "name": "test",
+      "command": "pnpm --dir extension test && uv run --project service pytest",
+      "exit_code": 0,
+      "output_sha256": "sha256:e868c1a0cdd49cabf2d5542f95c4886cdd8458436efbc061a9ab601b79ced0cb",
+      "tree": "sha256:fed018bb81cbafb28da4e69ac14860ac8e8c490cee8d44d3fceff9dfe68366e2",
+      "recorded_at": "2026-12-19T11:10:59.850Z"
+    },
+    {
+      "id": "run-3",
+      "purpose": "checks",
+      "name": "lint",
+      "command": "pnpm --dir extension lint && uv run --project service ruff check .",
+      "exit_code": 0,
+      "output_sha256": "sha256:7fbbec9850287cb67c52e9504ba31c022e3b12ae010ed76d4c838bfba797555e",
+      "tree": "sha256:fed018bb81cbafb28da4e69ac14860ac8e8c490cee8d44d3fceff9dfe68366e2",
+      "recorded_at": "2026-12-19T11:10:59.850Z"
+    },
+    {
+      "id": "run-4",
+      "purpose": "checks",
+      "name": "typecheck",
+      "command": "pnpm --dir extension typecheck",
+      "exit_code": 0,
+      "output_sha256": "sha256:8366207267355d3e3d5bf3bf6e8c94c5f93f6078c34f08973fa2b38cdda6cc92",
+      "tree": "sha256:fed018bb81cbafb28da4e69ac14860ac8e8c490cee8d44d3fceff9dfe68366e2",
+      "recorded_at": "2026-12-19T11:10:59.850Z"
+    },
+    {
+      "id": "run-5",
+      "purpose": "migration-test",
+      "command": "pnpm --dir extension exec vitest run tests/core.test.ts tests/provider-selector.test.ts",
+      "exit_code": 0,
+      "output_sha256": "sha256:27a59c12f977771b8890acb19ce543727583b56c58e555b08d3be0bf73f83fc5",
+      "tree": "sha256:ebfda2f925bb983f58e6d74f5579138e85c36b200b069f0bfe087994eb356f0a",
+      "recorded_at": "2026-12-19T11:11:13.387Z"
+    },
+    {
+      "id": "run-6",
+      "purpose": "checks",
+      "name": "test",
+      "command": "pnpm --dir extension test && uv run --project service pytest",
+      "exit_code": 0,
+      "output_sha256": "sha256:95ebef64e22fdd95b52d6fb0e71faca637eff0a33dc368fc99f03606cf022329",
+      "tree": "sha256:de210d59c276f0b267d5a72d5aafffd6062b55c752302cd8c421661618ed27d7",
+      "recorded_at": "2026-12-19T11:19:27.870Z"
+    },
+    {
+      "id": "run-7",
+      "purpose": "checks",
+      "name": "lint",
+      "command": "pnpm --dir extension lint && uv run --project service ruff check .",
+      "exit_code": 0,
+      "output_sha256": "sha256:7fbbec9850287cb67c52e9504ba31c022e3b12ae010ed76d4c838bfba797555e",
+      "tree": "sha256:de210d59c276f0b267d5a72d5aafffd6062b55c752302cd8c421661618ed27d7",
+      "recorded_at": "2026-12-19T11:19:27.870Z"
+    },
+    {
+      "id": "run-8",
+      "purpose": "checks",
+      "name": "typecheck",
+      "command": "pnpm --dir extension typecheck",
+      "exit_code": 0,
+      "output_sha256": "sha256:8366207267355d3e3d5bf3bf6e8c94c5f93f6078c34f08973fa2b38cdda6cc92",
+      "tree": "sha256:de210d59c276f0b267d5a72d5aafffd6062b55c752302cd8c421661618ed27d7",
+      "recorded_at": "2026-12-19T11:19:27.870Z"
+    },
+    {
+      "id": "run-9",
+      "purpose": "migration-test",
+      "command": "pnpm --dir extension exec vitest run tests/core.test.ts tests/provider-selector.test.ts",
+      "exit_code": 0,
+      "output_sha256": "sha256:c9d577113ea26a2549a4bfac85aa4a3a2cb197145d6e6c0d32a641f49a74ea9f",
+      "tree": "sha256:4c3b7096ed130f58219d9349f5b641ffec3523f4fd2e073c5384ce1f87ed35c2",
+      "recorded_at": "2026-12-19T11:19:36.575Z"
+    },
+    {
+      "id": "run-10",
+      "purpose": "checks",
+      "name": "test",
+      "command": "pnpm --dir extension test && uv run --project service pytest",
+      "exit_code": 0,
+      "output_sha256": "sha256:693e527ee29fd222e1ecf4376fe50ae5ede061b5e4e1e205f90a1adb615cc242",
+      "tree": "sha256:de210d59c276f0b267d5a72d5aafffd6062b55c752302cd8c421661618ed27d7",
+      "recorded_at": "2026-12-19T11:22:17.167Z"
+    },
+    {
+      "id": "run-11",
+      "purpose": "checks",
+      "name": "lint",
+      "command": "pnpm --dir extension lint && uv run --project service ruff check .",
+      "exit_code": 0,
+      "output_sha256": "sha256:7fbbec9850287cb67c52e9504ba31c022e3b12ae010ed76d4c838bfba797555e",
+      "tree": "sha256:de210d59c276f0b267d5a72d5aafffd6062b55c752302cd8c421661618ed27d7",
+      "recorded_at": "2026-12-19T11:22:17.167Z"
+    },
+    {
+      "id": "run-12",
+      "purpose": "checks",
+      "name": "typecheck",
+      "command": "pnpm --dir extension typecheck",
+      "exit_code": 0,
+      "output_sha256": "sha256:8366207267355d3e3d5bf3bf6e8c94c5f93f6078c34f08973fa2b38cdda6cc92",
+      "tree": "sha256:de210d59c276f0b267d5a72d5aafffd6062b55c752302cd8c421661618ed27d7",
+      "recorded_at": "2026-12-19T11:22:17.167Z"
+    }
+  ],
+  "reviews": [
+    {
+      "schema_version": 2,
+      "lineage_id": "sha256:9d2a0ac48f70fd3a633f37e3196e95a592e20549520c4b6bd9fd0274bbea0c28",
+      "generation": 1,
+      "predecessor_lineage_id": null,
+      "migration": null,
+      "recovery": null,
+      "revision": 3,
+      "status": "approved",
+      "genesis": {
+        "candidate": {
+          "projection": "idd-tree-diff/v1",
+          "base_tree": "5eda10135bbb6b33a2ff0246885b710f81510bc7",
+          "candidate_tree": "8b0e13155042051d4db20307537dc31a98343669",
+          "paths": [
+            "README.md",
+            "docs/architecture/decisions/0007-browser-webgpu-fallback-provider.md",
+            "docs/architecture/technical-baseline.md",
+            "docs/mvp-verification.md",
+            "docs/product/functional-scope.md",
+            "docs/product/glossary.md",
+            "docs/roadmap.md",
+            "extension/package.json",
+            "extension/pnpm-lock.yaml",
+            "extension/pnpm-workspace.yaml",
+            "extension/public/manifest.json",
+            "extension/src/background/browser-provider.ts",
+            "extension/src/background/index.ts",
+            "extension/src/background/local-provider.ts",
+            "extension/src/background/offscreen-engine.ts",
+            "extension/src/core/preferences.ts",
+            "extension/src/core/provider-selector.ts",
+            "extension/src/core/types.ts",
+            "extension/src/core/window-cache.ts",
+            "extension/src/offscreen/engine.ts",
+            "extension/src/offscreen/index.html",
+            "extension/src/offscreen/index.ts",
+            "extension/src/offscreen/messages.ts",
+            "extension/src/offscreen/models.ts",
+            "extension/src/offscreen/speech-chunks.ts",
+            "extension/src/offscreen/ts-demux.ts",
+            "extension/src/offscreen/twitch-audio.ts",
+            "extension/src/popup/index.html",
+            "extension/src/popup/index.ts",
+            "extension/tests/browser-engine.test.ts",
+            "extension/tests/browser-provider.test.ts",
+            "extension/tests/core.test.ts",
+            "extension/tests/overlay.test.ts",
+            "extension/tests/provider-selector.test.ts",
+            "extension/tests/speech-chunks.test.ts",
+            "extension/tests/ts-demux.test.ts",
+            "extension/tests/twitch-audio.test.ts",
+            "extension/tests/window-cache.test.ts",
+            "extension/vite.config.ts"
+          ],
+          "diff_hash": "sha256:31829800446fb3e11a93e5fcd5b5d9d1af45af7e2e894a6e95e8da4998fbd049",
+          "paths_digest": "sha256:65da033051928dfca655f78734a21a2216afe95679710cc1e87385ad4b934781",
+          "authored_lines": 3770,
+          "original_changed_lines": 3791
+        },
+        "candidate_id": "sha256:0852b7d2637991ed4736533d672c6fe4bf8d897503c1f5e1e9fec138223ff2ef",
+        "paths": [
+          "README.md",
+          "docs/architecture/decisions/0007-browser-webgpu-fallback-provider.md",
+          "docs/architecture/technical-baseline.md",
+          "docs/mvp-verification.md",
+          "docs/product/functional-scope.md",
+          "docs/product/glossary.md",
+          "docs/roadmap.md",
+          "extension/package.json",
+          "extension/pnpm-lock.yaml",
+          "extension/pnpm-workspace.yaml",
+          "extension/public/manifest.json",
+          "extension/src/background/browser-provider.ts",
+          "extension/src/background/index.ts",
+          "extension/src/background/local-provider.ts",
+          "extension/src/background/offscreen-engine.ts",
+          "extension/src/core/preferences.ts",
+          "extension/src/core/provider-selector.ts",
+          "extension/src/core/types.ts",
+          "extension/src/core/window-cache.ts",
+          "extension/src/offscreen/engine.ts",
+          "extension/src/offscreen/index.html",
+          "extension/src/offscreen/index.ts",
+          "extension/src/offscreen/messages.ts",
+          "extension/src/offscreen/models.ts",
+          "extension/src/offscreen/speech-chunks.ts",
+          "extension/src/offscreen/ts-demux.ts",
+          "extension/src/offscreen/twitch-audio.ts",
+          "extension/src/popup/index.html",
+          "extension/src/popup/index.ts",
+          "extension/tests/browser-engine.test.ts",
+          "extension/tests/browser-provider.test.ts",
+          "extension/tests/core.test.ts",
+          "extension/tests/overlay.test.ts",
+          "extension/tests/provider-selector.test.ts",
+          "extension/tests/speech-chunks.test.ts",
+          "extension/tests/ts-demux.test.ts",
+          "extension/tests/twitch-audio.test.ts",
+          "extension/tests/window-cache.test.ts",
+          "extension/vite.config.ts"
+        ],
+        "classification": "high-risk",
+        "selected_domains": [
+          "trust"
+        ],
+        "evidence_fingerprint": "8b0e13155042051d4db20307537dc31a98343669",
+        "original_changed_lines": 3791,
+        "authored_lines": 3770
+      },
+      "current_candidate_id": "sha256:0852b7d2637991ed4736533d672c6fe4bf8d897503c1f5e1e9fec138223ff2ef",
+      "current_candidate": {
+        "projection": "idd-tree-diff/v1",
+        "base_tree": "5eda10135bbb6b33a2ff0246885b710f81510bc7",
+        "candidate_tree": "8b0e13155042051d4db20307537dc31a98343669",
+        "paths": [
+          "README.md",
+          "docs/architecture/decisions/0007-browser-webgpu-fallback-provider.md",
+          "docs/architecture/technical-baseline.md",
+          "docs/mvp-verification.md",
+          "docs/product/functional-scope.md",
+          "docs/product/glossary.md",
+          "docs/roadmap.md",
+          "extension/package.json",
+          "extension/pnpm-lock.yaml",
+          "extension/pnpm-workspace.yaml",
+          "extension/public/manifest.json",
+          "extension/src/background/browser-provider.ts",
+          "extension/src/background/index.ts",
+          "extension/src/background/local-provider.ts",
+          "extension/src/background/offscreen-engine.ts",
+          "extension/src/core/preferences.ts",
+          "extension/src/core/provider-selector.ts",
+          "extension/src/core/types.ts",
+          "extension/src/core/window-cache.ts",
+          "extension/src/offscreen/engine.ts",
+          "extension/src/offscreen/index.html",
+          "extension/src/offscreen/index.ts",
+          "extension/src/offscreen/messages.ts",
+          "extension/src/offscreen/models.ts",
+          "extension/src/offscreen/speech-chunks.ts",
+          "extension/src/offscreen/ts-demux.ts",
+          "extension/src/offscreen/twitch-audio.ts",
+          "extension/src/popup/index.html",
+          "extension/src/popup/index.ts",
+          "extension/tests/browser-engine.test.ts",
+          "extension/tests/browser-provider.test.ts",
+          "extension/tests/core.test.ts",
+          "extension/tests/overlay.test.ts",
+          "extension/tests/provider-selector.test.ts",
+          "extension/tests/speech-chunks.test.ts",
+          "extension/tests/ts-demux.test.ts",
+          "extension/tests/twitch-audio.test.ts",
+          "extension/tests/window-cache.test.ts",
+          "extension/vite.config.ts"
+        ],
+        "diff_hash": "sha256:31829800446fb3e11a93e5fcd5b5d9d1af45af7e2e894a6e95e8da4998fbd049",
+        "paths_digest": "sha256:65da033051928dfca655f78734a21a2216afe95679710cc1e87385ad4b934781",
+        "authored_lines": 3770,
+        "original_changed_lines": 3791
+      },
+      "lenses": {
+        "trust": {
+          "selected": true,
+          "status": "completed",
+          "request_id": "5-browser-webgpu-provider:lens-start:1:0",
+          "result_digest": "sha256:748b5cb7e4665cee164b4c892c83264e18f94971720560f0aa99ec02cbcd1a73",
+          "result": {
+            "findings": [
+              {
+                "severity": "SUGGESTION",
+                "summary": "extension/src/offscreen/models.ts:93-96 and :127-130 call pipeline() for onnx-community/whisper-base and Xenova/opus-mt-<pair> without a revision, so transformers.js resolves the mutable 'main' branch of these third-party Hugging Face repos. On a cache miss (a new install, a new language pair or a cleared cache), the browser engine downloads whatever weights, tokenizer and config those repo owners last pushed. Nothing in the extension or ADR 0007 pins or checks them. The CSP 'script-src self' (manifest.json:14) and the bundled ORT wasm (vite.config.ts:15-37) stop remote code from running. However, cue text and model behaviour then depend on third-party content that was never verified, and that the manual WebGPU check in docs/mvp-verification.md:54-65 does not cover.",
+                "acceptance_criteria": "Each model the offscreen engine loads names a fixed, recorded revision (commit hash) of its Hugging Face repository, so a later push to the repo's main branch does not change the weights a fresh install downloads. A unit test or build check fails when a model id is loaded without that revision.",
+                "location": "extension/src/offscreen/models.ts:93"
+              }
+            ]
+          },
+          "operation": null,
+          "result_request_id": "5-browser-webgpu-provider:lens-result:1:1"
+        },
+        "runtime": {
+          "selected": false,
+          "status": "skipped",
+          "request_id": null,
+          "result_digest": null,
+          "result": null,
+          "operation": null
+        },
+        "evolution": {
+          "selected": false,
+          "status": "skipped",
+          "request_id": null,
+          "result_digest": null,
+          "result": null,
+          "operation": null
+        },
+        "efficiency": {
+          "selected": false,
+          "status": "skipped",
+          "request_id": null,
+          "result_digest": null,
+          "result": null,
+          "operation": null
+        }
+      },
+      "findings": [
+        {
+          "id": "F-dcbcc4ce6257c568",
+          "owner": "trust",
+          "severity": "SUGGESTION",
+          "summary": "extension/src/offscreen/models.ts:93-96 and :127-130 call pipeline() for onnx-community/whisper-base and Xenova/opus-mt-<pair> without a revision, so transformers.js resolves the mutable 'main' branch of these third-party Hugging Face repos. On a cache miss (a new install, a new language pair or a cleared cache), the browser engine downloads whatever weights, tokenizer and config those repo owners last pushed. Nothing in the extension or ADR 0007 pins or checks them. The CSP 'script-src self' (manifest.json:14) and the bundled ORT wasm (vite.config.ts:15-37) stop remote code from running. However, cue text and model behaviour then depend on third-party content that was never verified, and that the manual WebGPU check in docs/mvp-verification.md:54-65 does not cover.",
+          "acceptance_criteria": "Each model the offscreen engine loads names a fixed, recorded revision (commit hash) of its Hugging Face repository, so a later push to the repo's main branch does not change the weights a fresh install downloads. A unit test or build check fails when a model id is loaded without that revision.",
+          "location": "extension/src/offscreen/models.ts:93",
+          "blocking": false,
+          "resolution": "advisory"
+        }
+      ],
+      "findings_digest": "sha256:a036dec90c787630d83358d95cb3453d2204641573a960bd2370e8539d70e17f",
+      "correction_budget": {
+        "limit_lines": 200,
+        "used_lines": 0,
+        "failed_attempts": 0,
+        "max_failed_attempts": 3
+      },
+      "correction_history": [],
+      "validation_history": [],
+      "follow_ups": [],
+      "pending_operation": null,
+      "pending_correction": null,
+      "terminal_reason": "no-unresolved-blocking-findings"
+    },
+    {
+      "schema_version": 2,
+      "lineage_id": "sha256:45e45543dd508211b280d665b4f4be205f2952701475a3c0934d7e6c8d51083d",
+      "generation": 2,
+      "predecessor_lineage_id": "sha256:9d2a0ac48f70fd3a633f37e3196e95a592e20549520c4b6bd9fd0274bbea0c28",
+      "migration": null,
+      "recovery": null,
+      "revision": 3,
+      "status": "approved",
+      "genesis": {
+        "candidate": {
+          "projection": "idd-tree-diff/v1",
+          "base_tree": "5eda10135bbb6b33a2ff0246885b710f81510bc7",
+          "candidate_tree": "f4904b91338bc6ce07f6b5cf6f7a16e713ff8e8f",
+          "paths": [
+            "README.md",
+            "docs/architecture/decisions/0007-browser-webgpu-fallback-provider.md",
+            "docs/architecture/technical-baseline.md",
+            "docs/mvp-verification.md",
+            "docs/product/functional-scope.md",
+            "docs/product/glossary.md",
+            "docs/roadmap.md",
+            "extension/package.json",
+            "extension/pnpm-lock.yaml",
+            "extension/pnpm-workspace.yaml",
+            "extension/public/manifest.json",
+            "extension/src/background/browser-provider.ts",
+            "extension/src/background/index.ts",
+            "extension/src/background/local-provider.ts",
+            "extension/src/background/offscreen-engine.ts",
+            "extension/src/core/preferences.ts",
+            "extension/src/core/provider-selector.ts",
+            "extension/src/core/types.ts",
+            "extension/src/core/window-cache.ts",
+            "extension/src/offscreen/engine.ts",
+            "extension/src/offscreen/index.html",
+            "extension/src/offscreen/index.ts",
+            "extension/src/offscreen/messages.ts",
+            "extension/src/offscreen/model-catalog.ts",
+            "extension/src/offscreen/models.ts",
+            "extension/src/offscreen/speech-chunks.ts",
+            "extension/src/offscreen/ts-demux.ts",
+            "extension/src/offscreen/twitch-audio.ts",
+            "extension/src/popup/index.html",
+            "extension/src/popup/index.ts",
+            "extension/tests/browser-engine.test.ts",
+            "extension/tests/browser-provider.test.ts",
+            "extension/tests/core.test.ts",
+            "extension/tests/models.test.ts",
+            "extension/tests/overlay.test.ts",
+            "extension/tests/provider-selector.test.ts",
+            "extension/tests/speech-chunks.test.ts",
+            "extension/tests/ts-demux.test.ts",
+            "extension/tests/twitch-audio.test.ts",
+            "extension/tests/window-cache.test.ts",
+            "extension/vite.config.ts"
+          ],
+          "diff_hash": "sha256:1e9769da81c3186b4b7344e1df5b9c2c926c956aef7f08d6ac163b87aa7a777e",
+          "paths_digest": "sha256:65834b7dc905ecaa5621a2250ab4e7572c85726bee9e62a368718351df79d805",
+          "authored_lines": 3923,
+          "original_changed_lines": 3944
+        },
+        "candidate_id": "sha256:c23f8a17c7f746836a96a739cb34be58789c2747eb599131da320c2d93eaae8c",
+        "paths": [
+          "README.md",
+          "docs/architecture/decisions/0007-browser-webgpu-fallback-provider.md",
+          "docs/architecture/technical-baseline.md",
+          "docs/mvp-verification.md",
+          "docs/product/functional-scope.md",
+          "docs/product/glossary.md",
+          "docs/roadmap.md",
+          "extension/package.json",
+          "extension/pnpm-lock.yaml",
+          "extension/pnpm-workspace.yaml",
+          "extension/public/manifest.json",
+          "extension/src/background/browser-provider.ts",
+          "extension/src/background/index.ts",
+          "extension/src/background/local-provider.ts",
+          "extension/src/background/offscreen-engine.ts",
+          "extension/src/core/preferences.ts",
+          "extension/src/core/provider-selector.ts",
+          "extension/src/core/types.ts",
+          "extension/src/core/window-cache.ts",
+          "extension/src/offscreen/engine.ts",
+          "extension/src/offscreen/index.html",
+          "extension/src/offscreen/index.ts",
+          "extension/src/offscreen/messages.ts",
+          "extension/src/offscreen/model-catalog.ts",
+          "extension/src/offscreen/models.ts",
+          "extension/src/offscreen/speech-chunks.ts",
+          "extension/src/offscreen/ts-demux.ts",
+          "extension/src/offscreen/twitch-audio.ts",
+          "extension/src/popup/index.html",
+          "extension/src/popup/index.ts",
+          "extension/tests/browser-engine.test.ts",
+          "extension/tests/browser-provider.test.ts",
+          "extension/tests/core.test.ts",
+          "extension/tests/models.test.ts",
+          "extension/tests/overlay.test.ts",
+          "extension/tests/provider-selector.test.ts",
+          "extension/tests/speech-chunks.test.ts",
+          "extension/tests/ts-demux.test.ts",
+          "extension/tests/twitch-audio.test.ts",
+          "extension/tests/window-cache.test.ts",
+          "extension/vite.config.ts"
+        ],
+        "classification": "high-risk",
+        "selected_domains": [
+          "trust"
+        ],
+        "evidence_fingerprint": "f4904b91338bc6ce07f6b5cf6f7a16e713ff8e8f",
+        "original_changed_lines": 3944,
+        "authored_lines": 3923
+      },
+      "current_candidate_id": "sha256:c23f8a17c7f746836a96a739cb34be58789c2747eb599131da320c2d93eaae8c",
+      "current_candidate": {
+        "projection": "idd-tree-diff/v1",
+        "base_tree": "5eda10135bbb6b33a2ff0246885b710f81510bc7",
+        "candidate_tree": "f4904b91338bc6ce07f6b5cf6f7a16e713ff8e8f",
+        "paths": [
+          "README.md",
+          "docs/architecture/decisions/0007-browser-webgpu-fallback-provider.md",
+          "docs/architecture/technical-baseline.md",
+          "docs/mvp-verification.md",
+          "docs/product/functional-scope.md",
+          "docs/product/glossary.md",
+          "docs/roadmap.md",
+          "extension/package.json",
+          "extension/pnpm-lock.yaml",
+          "extension/pnpm-workspace.yaml",
+          "extension/public/manifest.json",
+          "extension/src/background/browser-provider.ts",
+          "extension/src/background/index.ts",
+          "extension/src/background/local-provider.ts",
+          "extension/src/background/offscreen-engine.ts",
+          "extension/src/core/preferences.ts",
+          "extension/src/core/provider-selector.ts",
+          "extension/src/core/types.ts",
+          "extension/src/core/window-cache.ts",
+          "extension/src/offscreen/engine.ts",
+          "extension/src/offscreen/index.html",
+          "extension/src/offscreen/index.ts",
+          "extension/src/offscreen/messages.ts",
+          "extension/src/offscreen/model-catalog.ts",
+          "extension/src/offscreen/models.ts",
+          "extension/src/offscreen/speech-chunks.ts",
+          "extension/src/offscreen/ts-demux.ts",
+          "extension/src/offscreen/twitch-audio.ts",
+          "extension/src/popup/index.html",
+          "extension/src/popup/index.ts",
+          "extension/tests/browser-engine.test.ts",
+          "extension/tests/browser-provider.test.ts",
+          "extension/tests/core.test.ts",
+          "extension/tests/models.test.ts",
+          "extension/tests/overlay.test.ts",
+          "extension/tests/provider-selector.test.ts",
+          "extension/tests/speech-chunks.test.ts",
+          "extension/tests/ts-demux.test.ts",
+          "extension/tests/twitch-audio.test.ts",
+          "extension/tests/window-cache.test.ts",
+          "extension/vite.config.ts"
+        ],
+        "diff_hash": "sha256:1e9769da81c3186b4b7344e1df5b9c2c926c956aef7f08d6ac163b87aa7a777e",
+        "paths_digest": "sha256:65834b7dc905ecaa5621a2250ab4e7572c85726bee9e62a368718351df79d805",
+        "authored_lines": 3923,
+        "original_changed_lines": 3944
+      },
+      "lenses": {
+        "trust": {
+          "selected": true,
+          "status": "completed",
+          "request_id": "5-browser-webgpu-provider:lens-start:2:0",
+          "result_digest": "sha256:0fa38eeaca8882e0d194fd5ba5d8378917d98e795204f8f7a9dfdb78f111f3cc",
+          "result": {
+            "findings": []
+          },
+          "operation": null,
+          "result_request_id": "5-browser-webgpu-provider:lens-result:2:1"
+        },
+        "runtime": {
+          "selected": false,
+          "status": "skipped",
+          "request_id": null,
+          "result_digest": null,
+          "result": null,
+          "operation": null
+        },
+        "evolution": {
+          "selected": false,
+          "status": "skipped",
+          "request_id": null,
+          "result_digest": null,
+          "result": null,
+          "operation": null
+        },
+        "efficiency": {
+          "selected": false,
+          "status": "skipped",
+          "request_id": null,
+          "result_digest": null,
+          "result": null,
+          "operation": null
+        }
+      },
+      "findings": [],
+      "findings_digest": "sha256:4d59fd4aa8eefff6dbf7cd085cc100ee928217573658f8bbc301aa4a3f1adc0f",
+      "correction_budget": {
+        "limit_lines": 200,
+        "used_lines": 0,
+        "failed_attempts": 0,
+        "max_failed_attempts": 3
+      },
+      "correction_history": [],
+      "validation_history": [],
+      "follow_ups": [],
+      "pending_operation": null,
+      "pending_correction": null,
+      "terminal_reason": "no-unresolved-blocking-findings"
+    }
+  ],
+  "assumptions": [
+    "The converted Xenova/opus-mt repositories carry no licence in their Hugging Face metadata; their originals (Helsinki-NLP/opus-mt) and openai/whisper-base are tagged Apache-2.0. The licence audit of roadmap item 6 settles whether the converted weights may ship in a store build",
+    "Twitch keeps serving the playback token of a public VOD to the client id of its web player without a login, as probed on 2026-12-19; the engine reports audio_extraction_failed if that changes"
+  ],
+  "commit_message": {
+    "subject": "feat(extension): add browser WebGPU fallback subtitle provider",
+    "body": "The extension only worked with the local companion service running. Roadmap item 5 asks for a fallback that runs in the browser when the service is unreachable.\n\n- Add BrowserWebGPUProvider behind the SubtitleProvider port. Its engine runs in a Manifest V3 offscreen document: it fetches the public Audio_Only HLS segments of the window without credentials, demuxes the AAC, transcribes with Whisper base on WebGPU, filters by the language detected per speech chunk and translates with OPUS-MT on the wasm backend.\n- Add EngineSelectingProvider and the providerMode preference (auto, local, browser). In auto the local service goes first and the browser engine takes over only when the service is unreachable; typed errors of a reachable service surface unchanged.\n- Cache browser-produced windows in IndexedDB with the policy of the service cache: 7-day TTL, 5000 entries, least recently used evicted first.\n- Load every model at a pinned commit of its Hugging Face repository and refuse a pair without a catalog entry. Bundle the ONNX Runtime wasm binaries, since Manifest V3 forbids remotely hosted code.\n- Add the offscreen permission, host permissions for gql.twitch.tv, usher.ttvnw.net and the cloudfront.net CDN, and an extension CSP with wasm-unsafe-eval.\n- Show the active engine and the engine selector in the popup.\n- Record ADR 0007, which amends ADR 0005 on data ownership, and update the README, the technical baseline, the product docs and the manual verification guide.\n\nVerified with 101 Vitest tests on test doubles and by hand in headless Brave with WebGPU on real Twitch VODs."
+  },
+  "closed_at": "2026-12-19T11:22:21.154Z"
+}

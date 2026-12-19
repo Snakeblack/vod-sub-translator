@@ -345,6 +345,7 @@ describe('Popup UI status, full MVP controls, and diagnostics', () => {
       sourceOnly: true,
       windowDurationSec: 30,
       lookAheadWindows: 2,
+      providerMode: 'auto',
     });
 
     // Updating look-ahead buffer persists the new integer value.
@@ -376,6 +377,75 @@ describe('Popup UI status, full MVP controls, and diagnostics', () => {
       serviceUrl: 'http://127.0.0.1:9000',
       authToken: 'local-secret',
     });
+
+    vi.unstubAllGlobals();
+  });
+
+  it('shows the engine that answered and saves the engine chosen in the selector', async () => {
+    const html = readFileSync(resolve(__dirname, '../src/popup/index.html'), 'utf-8');
+    document.documentElement.innerHTML = html;
+
+    let currentPrefs = { ...DEFAULT_PREFERENCES };
+    let healthChecks = 0;
+    const savedPatches: Array<Record<string, unknown>> = [];
+    vi.stubGlobal('chrome', {
+      runtime: {
+        lastError: undefined,
+        sendMessage: (
+          message: RuntimeRequestMessage,
+          callback: (response: RuntimeResponse<unknown>) => void,
+        ) => {
+          if (message.type === 'GET_PREFERENCES') {
+            callback({ ok: true, data: { preferences: currentPrefs, wasReset: false } });
+          } else if (message.type === 'GET_HEALTH') {
+            healthChecks += 1;
+            callback({
+              ok: true,
+              data: {
+                ok: true,
+                status: 'connected',
+                engine: 'browser',
+                device: 'webgpu',
+                apiVersion: '1',
+                mode: 'browser',
+              },
+            });
+          } else if (message.type === 'GET_DIAGNOSTICS') {
+            callback({
+              ok: true,
+              data: { health: {}, lastError: null, preferencesNotice: null, updatedAt: null },
+            });
+          } else if (message.type === 'SAVE_PREFERENCES') {
+            savedPatches.push(message.payload as Record<string, unknown>);
+            currentPrefs = { ...currentPrefs, ...message.payload };
+            callback({ ok: true, data: currentPrefs });
+          }
+        },
+      },
+    });
+
+    await initializePopup(document);
+
+    const select = document.getElementById('provider-mode-select') as HTMLSelectElement;
+    expect(select.value).toBe('auto');
+    expect(Array.from(select.options).map((option) => option.textContent)).toEqual([
+      'Auto (local service, browser fallback)',
+      'Local service only',
+      'Browser only (WebGPU)',
+    ]);
+    expect(select.labels?.[0]?.textContent).toBe('Subtitle engine');
+    expect(document.getElementById('engine-text')?.textContent).toBe('Browser (WebGPU)');
+    expect(document.getElementById('device-text')?.textContent).toBe('WebGPU');
+
+    const checksBeforeChange = healthChecks;
+    select.value = 'local';
+    select.dispatchEvent(new Event('change'));
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    expect(savedPatches.at(-1)).toMatchObject({ providerMode: 'local' });
+    expect(select.value).toBe('local');
+    expect(healthChecks).toBeGreaterThan(checksBeforeChange);
 
     vi.unstubAllGlobals();
   });

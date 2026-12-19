@@ -27,6 +27,8 @@ const ERROR_RECOVERY_HINTS: Readonly<Record<string, string>> = {
     'Ensure the local service URL targets http://127.0.0.1[:port] only.',
   incompatible_api_version:
     'Local service API version is incompatible with extension v1. Update both to matching versions.',
+  browser_engine_unavailable:
+    'This browser exposes no WebGPU adapter. Enable WebGPU or use the local companion service.',
   unsupported_language_pair:
     'Choose a built-in pair (e.g. en -> es) or configure VST_TRANSLATION_MODELS on the local service.',
   vod_unavailable:
@@ -86,6 +88,19 @@ function formatDeviceLabel(device: ProviderHealth['device']): string {
   if (device === 'cpu') {
     return 'CPU';
   }
+  if (device === 'webgpu') {
+    return 'WebGPU';
+  }
+  return 'Unknown';
+}
+
+function formatEngineLabel(engine: ProviderHealth['engine']): string {
+  if (engine === 'local') {
+    return 'Local service';
+  }
+  if (engine === 'browser') {
+    return 'Browser (WebGPU)';
+  }
   return 'Unknown';
 }
 
@@ -133,6 +148,7 @@ export async function initializePopup(doc: Document = document): Promise<void> {
   const clearErrorBtn = getElement<HTMLButtonElement>(doc, 'clear-error-btn');
   const statusBadge = getElement<HTMLSpanElement>(doc, 'status-badge');
   const statusText = getElement<HTMLSpanElement>(doc, 'status-text');
+  const engineText = getElement<HTMLElement>(doc, 'engine-text');
   const deviceText = getElement<HTMLElement>(doc, 'device-text');
   const apiVersionText = getElement<HTMLElement>(doc, 'api-version-text');
   const capabilitiesRow = getElement<HTMLDivElement>(doc, 'capabilities-row');
@@ -151,6 +167,7 @@ export async function initializePopup(doc: Document = document): Promise<void> {
   const sourceOnlyInput = getElement<HTMLInputElement>(doc, 'source-only-input');
   const windowDurationSelect = getElement<HTMLSelectElement>(doc, 'window-duration-select');
   const lookAheadSelect = getElement<HTMLSelectElement>(doc, 'look-ahead-select');
+  const providerModeSelect = getElement<HTMLSelectElement>(doc, 'provider-mode-select');
   const serviceUrlInput = getElement<HTMLInputElement>(doc, 'service-url-input');
   const serviceUrlError = getElement<HTMLParagraphElement>(doc, 'service-url-error');
   const authTokenInput = getElement<HTMLInputElement>(doc, 'auth-token-input');
@@ -264,6 +281,7 @@ export async function initializePopup(doc: Document = document): Promise<void> {
   ): void => {
     statusBadge.className = `status-badge status-badge--${health.status}`;
     statusText.textContent = formatStatusLabel(health.status);
+    engineText.textContent = formatEngineLabel(health.engine);
     deviceText.textContent = formatDeviceLabel(health.device);
     apiVersionText.textContent = health.apiVersion
       ? `v${health.apiVersion}${health.mode ? ` (${health.mode})` : ''}`
@@ -288,6 +306,7 @@ export async function initializePopup(doc: Document = document): Promise<void> {
     ensureSelectOption(sourceLangSelect, prefs.sourceLang);
     ensureSelectOption(targetLangSelect, prefs.targetLang);
     sourceOnlyInput.checked = prefs.sourceOnly;
+    providerModeSelect.value = prefs.providerMode;
     ensureSelectOption(
       windowDurationSelect,
       String(prefs.windowDurationSec),
@@ -339,6 +358,7 @@ export async function initializePopup(doc: Document = document): Promise<void> {
           sourceOnly: sourceOnlyInput.checked,
           windowDurationSec: Number(windowDurationSelect.value),
           lookAheadWindows: Number(lookAheadSelect.value),
+          providerMode: providerModeSelect.value as UserPreferences['providerMode'],
         },
       });
       renderPreferences(updated);
@@ -427,6 +447,10 @@ export async function initializePopup(doc: Document = document): Promise<void> {
       void persistPlaybackForm();
     });
   }
+
+  providerModeSelect.addEventListener('change', () => {
+    void persistPlaybackForm().then(refreshHealth);
+  });
 
   serviceUrlInput.addEventListener('input', () => {
     if (serviceUrlInput.getAttribute('aria-invalid') === 'true') {
